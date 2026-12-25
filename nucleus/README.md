@@ -81,7 +81,17 @@ callbacks running for approximately twelve seconds. Compare the GPU-wide
 MSI delta with the number of callback intervals, the sum of traced
 period estimates and the exact rational estimate from the endpoints.
 Extra interrupts or delayed user reads can invalidate this control.
-Keep the raw records on failure. No GPU power query runs in any pass.
+Keep the raw records on failure. These three passes never open NVML.
+
+Optionally append `--energy` to repeat both idle arms after the control.
+Keep NVML open across that pair. Read cumulative GPU energy on the display
+PCI device immediately outside each six-second IRQ window. Divide the
+millijoule change by the raw time between call midpoints. Reject counter
+resets, windows outside the idle binding and nonzero interior GPU IRQs.
+The JSON keeps energy errors separate from the first three measurements.
+The calls themselves may wake the GPU and sensor update cadence is unknown.
+Treat one pair as a screening measurement. Confirm small differences with
+repeated, order-balanced runs and an external meter before changing policy.
 
 Phase 11 `periods` is an estimate since the previous sample on this
 API head. Zero means unknown. Check fixed progressive scanout, inactive

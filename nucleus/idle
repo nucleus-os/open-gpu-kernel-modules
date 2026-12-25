@@ -227,7 +227,44 @@ def check(events, report, silent=False):
             "Missing live vblank evidence")
 
 
-def capture(fd, device, gpu, report, compare=False, silent=False):
+@contextlib.contextmanager
+def energy_reader(pci):
+    lib = c.CDLL("libnvidia-ml.so.1")
+    handle = c.c_void_p()
+    require(lib.nvmlInit_v2() == 0, "NVML unavailable")
+    try:
+        require(lib.nvmlDeviceGetHandleByPciBusId_v2(pci.encode(), c.byref(handle)) == 0,
+                "NVML device unavailable")
+
+        def read():
+            value = c.c_ulonglong()
+            start = time.monotonic_ns()
+            before = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+            rc = lib.nvmlDeviceGetTotalEnergyConsumption(handle, c.byref(value))
+            after = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+            require(rc == 0, f"NVML energy read returned {rc}")
+            return dict(start=start, end=time.monotonic_ns(), before=before, after=after,
+                        millijoules=value.value)
+
+        yield read
+    finally:
+        lib.nvmlShutdown()
+
+
+def energy_watts(report):
+    first, last = report["energy_reads"]
+    quiet = report["quiet"]
+    require(first["end"] <= quiet["start"] < quiet["end"] <= last["start"],
+            "Energy calls overlap interrupt sample")
+    require(not any(quiet["interrupts"].values()), "GPU interrupts during energy sample")
+    delta = last["millijoules"] - first["millijoules"]
+    elapsed = (last["before"] + last["after"] - first["before"] - first["after"]) / 2
+    require(delta > 0 and last["before"] > first["after"] and elapsed > 0,
+            "Invalid energy interval")
+    return delta * 1e6 / elapsed
+
+
+def capture(fd, device, gpu, report, compare=False, silent=False, read_energy=None):
     time.sleep(6)
     with recording(gpu) as instance:
         report["before"] = sample(device, 5)
@@ -244,7 +281,11 @@ def capture(fd, device, gpu, report, compare=False, silent=False):
                 armed = True
                 PROBE.write_text(word)
             time.sleep(5)
+            if read_energy:
+                report["energy_reads"] = [read_energy()]
             report["quiet"] = sample(device, 6 if compare else 10)
+            if read_energy:
+                report["energy_reads"].append(read_energy())
         finally:
             if armed and PROBE.read_text().strip() == word:
                 PROBE.write_text("0")
@@ -255,6 +296,12 @@ def capture(fd, device, gpu, report, compare=False, silent=False):
         events = read_events(instance)
     require(scanout(fd) == report["mode"], "Scanout changed")
     check(events, report, silent)
+    if read_energy:
+        first, last = report["energy_reads"]
+        bounds = [e["ts"] for e in events if e["phase"] == (27 if silent else 14)]
+        begin, end = bounds if silent else bounds[2:4]
+        require(begin < first["start"] and last["end"] < end, "Energy outside idle interval")
+        report["watts"] = energy_watts(report)
 
 
 def compare_periods(report, control=False):
@@ -330,7 +377,11 @@ def main():
     group.add_argument("--inspect", action="store_true", help="read mode and IRQ routing only")
     group.add_argument("--preflight", action="store_true", help="test trace and notification on desktop")
     group.add_argument("--compare", action="store_true", help="follow baseline with bounded WRITE")
+    parser.add_argument("--energy", action="store_true",
+                        help="after --compare, repeat idle pair with NVML boundary reads")
     args = parser.parse_args()
+    if args.energy and not args.compare:
+        parser.error("--energy requires --compare")
     require(re.fullmatch(r"0000:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]", args.pci),
             "Expected a domain-zero PCI address")
     device = Path("/sys/bus/pci/devices") / args.pci
@@ -374,11 +425,21 @@ def main():
                     active_control(fd, device, gpu, report["control"])
                     compare_periods(report)
                     compare_periods(report["write"])
+                    if args.energy:
+                        pair = report["energy"] = {}
+                        try:
+                            with energy_reader(args.pci) as read:
+                                for name in ("baseline", "write"):
+                                    arm = pair[name] = dict(mode=report["mode"])
+                                    capture(fd, device, gpu, arm, compare=True,
+                                            silent=name == "write", read_energy=read)
+                        except (AttributeError, OSError, RuntimeError, struct.error, KeyError) as exc:
+                            pair["error"] = str(exc)
         report["status"] = "inspected" if args.inspect else "preflight" if args.preflight else "observed"
     except (OSError, RuntimeError, struct.error, KeyError) as exc:
         report["error"] = str(exc)
     print(json.dumps(report, indent=None if "timing" in report else 2))
-    return int("error" in report)
+    return int("error" in report or "error" in report.get("energy", {}))
 
 
 if __name__ == "__main__":

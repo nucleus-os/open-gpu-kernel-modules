@@ -56,6 +56,32 @@ def event(ts, phase, result=0, layer=0):
     return dict(ts=ts, phase=phase, result=result, head=0, slot=3, layer=layer)
 
 
+class EnergyEvidence(unittest.TestCase):
+    def setUp(self):
+        self.report = dict(energy_reads=[
+            dict(before=0, after=10, end=12, millijoules=80),
+            dict(before=6000000000, after=6000000010, start=6000000000, millijoules=180080)],
+            quiet=dict(start=20, end=5999999999, interrupts={"188": 0}))
+
+    def test_units(self):
+        self.assertEqual(idle["energy_watts"](self.report), 30)
+
+    def test_reset(self):
+        self.report["energy_reads"][1]["millijoules"] = 79
+        with self.assertRaisesRegex(RuntimeError, "Invalid energy"):
+            idle["energy_watts"](self.report)
+
+    def test_overlap(self):
+        self.report["quiet"]["start"] = 1
+        with self.assertRaisesRegex(RuntimeError, "overlap"):
+            idle["energy_watts"](self.report)
+
+    def test_interrupt(self):
+        self.report["quiet"]["interrupts"]["188"] = 1
+        with self.assertRaisesRegex(RuntimeError, "interrupts"):
+            idle["energy_watts"](self.report)
+
+
 class IdleEvidence(unittest.TestCase):
     def setUp(self):
         self.report = dict(before=dict(start=0, end=10), active=dict(start=20, end=30),
