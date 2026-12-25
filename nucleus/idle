@@ -72,13 +72,13 @@ def scanout(fd):
     return active[0]
 
 
-def one_event(fd, crtc, cookie):
+def one_event(fd, crtc, cookie, distance=1, timeout=3):
     queued = c.c_uint64()
     # RELATIVE | NEXT_ON_MISS. This requests notification, never a flip.
     start = time.monotonic_ns()
-    if drm.drmCrtcQueueSequence(fd, crtc, 3, 1, c.byref(queued), cookie):
+    if drm.drmCrtcQueueSequence(fd, crtc, 3, distance, c.byref(queued), cookie):
         raise OSError(c.get_errno(), "Cannot queue CRTC sequence")
-    require(select.select([fd], [], [], 3)[0], "Sequence timeout")
+    require(select.select([fd], [], [], timeout)[0], "Sequence timeout")
     data = os.read(fd, 4096)
     end = time.monotonic_ns()
     kind, size, tag, stamp, sequence = struct.unpack("=IIQqQ", data)
@@ -111,13 +111,13 @@ def sample(device, seconds):
 
 
 @contextlib.contextmanager
-def recording(gpu):
+def recording(gpu, control=False):
     instance = Path("/sys/kernel/tracing/instances") / f"nucleus-idle-{os.getpid()}"
     instance.mkdir()
     try:
         (instance / "tracing_on").write_text("0")
         (instance / "trace_clock").write_text("mono")
-        (instance / "buffer_size_kb").write_text("1024")
+        (instance / "buffer_size_kb").write_text("4096" if control else "1024")
         event = instance / "events/nucleus/nucleus_display"
         # Also works with candidate thirteen's shorter trace. Admit a phase 25 disable
         # only when all three client lists and both enable bits are zero.
@@ -159,6 +159,8 @@ def cadence(events, report):
     columns = ("phase", "mono", "raw", "head", "timer", "hz", "ht", "vt",
                "a", "b", "c", "frame", "prev", "offered", "stored", "first",
                "before", "after", "result")
+    if "periods" in rows[0]:
+        columns += ("periods",)
     report["timing_columns"] = columns
     report["timing"] = [[e[k] for k in columns] for e in rows]
 
@@ -255,6 +257,72 @@ def capture(fd, device, gpu, report, compare=False, silent=False):
     check(events, report, silent)
 
 
+def compare_periods(report, control=False):
+    rows = [dict(zip(report["timing_columns"], row, strict=True))
+            for row in report["timing"]]
+    require(len(rows) >= 4 and len(rows) % 2 == 0 and "periods" in rows[0],
+            "Need paired candidate fifteen records")
+    rasters, callbacks = rows[::2], rows[1::2]
+    mode = report["mode"]
+    require(all(r["phase"] == 11 and c["phase"] == 12 and
+                r["head"] == c["head"] == rasters[0]["head"] and
+                (r["hz"], r["ht"], r["vt"]) ==
+                (mode["clock_khz"] * 1000, mode["htotal"], mode["vtotal"]) and
+                not r["b"] and r["timer"] and c["result"] == 1
+                for r, c in zip(rasters, callbacks)), "Unpaired callback or variable timing")
+    starts = [i for i, c in enumerate(callbacks) if c["first"]]
+    require(starts and starts[0] == 0 and len(starts) == (1 if control else 2),
+            "Unexpected registration epochs")
+    i = len(rasters) - 1 if control else starts[1]
+    j = 0 if control else i - 1
+    require(i > j and all(rasters[k]["timer"] > rasters[k-1]["timer"]
+                          for k in range(1, len(rasters))), "Repeated or reversed raster")
+    delta = rasters[i]["timer"] - rasters[j]["timer"]
+    # Independent exact rational replay, without the driver's rounded ns period.
+    scale = 10**9 * mode["htotal"] * mode["vtotal"]
+    ticks = delta * mode["clock_khz"] * 1000
+    estimate = (ticks + scale // 2) // scale
+    observed = sum(r["periods"] for r in rasters[j+1:i+1])
+    report["comparison"] = dict(gpu_ns=delta, endpoint_periods=estimate,
+                                traced_periods=observed,
+                                drm=callbacks[i]["after"] - callbacks[j]["after"])
+    require(estimate and abs(ticks - estimate * scale) * 32 <= scale and
+            observed == estimate, "Unknown or inconsistent raster estimate")
+    require(all(r["periods"] == 1 for k, r in enumerate(rasters)
+                if k and (control or k != i)), "Active notification gap")
+    if control:
+        require(callbacks[0]["after"] == report["first"]["sequence"] and
+                callbacks[-1]["after"] == report["second"]["sequence"],
+                "Control event endpoints differ")
+        require(estimate == i == sum(report["interrupts"].values()),
+                "Active MSI, callback and endpoint counts differ")
+
+
+def active_control(fd, device, gpu, report):
+    # A future sequence request keeps notifications live independently of
+    # WRITE. Count GPU-wide interrupts, never infer their number from DRM.
+    mode = report["mode"]
+    time.sleep(6)
+    with recording(gpu, control=True) as instance:
+        report["first"] = one_event(fd, mode["crtc"], 3)
+        before = irqs(device)
+        report["second"] = one_event(fd, mode["crtc"], 4, round(mode["hz"] * 12), 16)
+        after = irqs(device)
+        time.sleep(0.05)
+        events = read_events(instance)
+    require(scanout(fd) == mode and before.keys() == after.keys(), "Control routing changed")
+    report["interrupts"] = {k: after[k]-v for k, v in before.items()}
+    # Retain the raster paired with the delivered callback, excluding
+    # notifications after it even if userspace woke late.
+    end = [i for i, e in enumerate(events) if e["phase"] == 12 and
+           e["after"] == report["second"]["sequence"]]
+    require(len(end) == 1, "Missing control endpoint")
+    cadence(events[:end[0]+1], report)
+    require(not any(e["phase"] in (1, 3, 5, 23, 26, 27) for e in events),
+            "Control contaminated")
+    compare_periods(report, control=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pci", help="display PCI address, e.g. 0000:01:00.0")
@@ -296,11 +364,16 @@ def main():
             elif not args.inspect:
                 capture(fd, device, gpu, report, compare=args.compare)
                 if args.compare:
-                    require(report.get("timing"), "Need candidate fourteen timing records")
+                    require("periods" in report.get("timing_columns", ()),
+                            "Need candidate fifteen timing records")
                     require(not any(sum(report[k]["interrupts"].values()) for k in ("before", "quiet")),
                             "Baseline GPU interrupts during quiet window")
                     report["write"] = dict(mode=report["mode"])
                     capture(fd, device, gpu, report["write"], compare=True, silent=True)
+                    report["control"] = dict(mode=report["mode"])
+                    active_control(fd, device, gpu, report["control"])
+                    compare_periods(report)
+                    compare_periods(report["write"])
         report["status"] = "inspected" if args.inspect else "preflight" if args.preflight else "observed"
     except (OSError, RuntimeError, struct.error, KeyError) as exc:
         report["error"] = str(exc)

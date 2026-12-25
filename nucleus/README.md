@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The seventeen local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The eighteen local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -30,10 +30,11 @@ no upstream submission recorded.
 | 694a57f | Pair NVKMS queued work with dispatch and trace vblank clients and raster programming. |
 | bdec36b | Identify vblank semaphore control openers and separate count updates from requests. |
 | 9db9a69 | Bracket a temporary C6 raster WRITE and report timing and VRR state. |
+| b7af75f | Estimate fixed-mode periods between traced raster writes without changing DRM counts. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the seventeen commits in table order. Compare
-the resulting tree with `git diff --exit-code 9db9a69 HEAD -- kernel-open src`.
+start at the base and cherry-pick the eighteen commits in table order. Compare
+the resulting tree with `git diff --exit-code b7af75f HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
 
@@ -71,6 +72,25 @@ only at the observed mode. A vector can carry other GPU activity.
 An idle vector does not prove autonomous retrace counting, and a DRM
 sequence jump can come from elapsed-time reconstruction. No RM counter
 queries or clock changes belong in this baseline.
+
+## Candidate fifteen fixed-mode comparison
+
+Run `idle --compare PCI` in the text console. The two idle passes below
+now precede a separate active control. A future sequence request keeps
+callbacks running for approximately twelve seconds. Compare the GPU-wide
+MSI delta with the number of callback intervals, the sum of traced
+period estimates and the exact rational estimate from the endpoints.
+Extra interrupts or delayed user reads can invalidate this control.
+Keep the raw records on failure. No GPU power query runs in any pass.
+
+Phase 11 `periods` is an estimate since the previous sample on this
+API head. Zero means unknown. Check fixed progressive scanout, inactive
+head VRR, unchanged binding and mode, and no intervening display updates.
+The driver rejects intervals longer than 20 seconds and residuals over
+1/32 of a period. The trace reader keeps the delivered DRM increment
+separate. Agreement during active service cannot prove continuity while
+asleep. Both endpoint methods can miss an integral slip. Never use this
+estimate as a physical retrace counter.
 
 ## Candidate fourteen silent raster qualification
 

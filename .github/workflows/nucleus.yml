@@ -28,12 +28,12 @@ jobs:
             ':!src/nvidia-modeset/src/nvkms-vblank-sem-control.c' \
             ':!src/nvidia-modeset/src/nvkms-evo3.c' \
             ':!src/nvidia-modeset/include/nucleus-raster.h' ':!src/nvidia-modeset/include/nucleus-clock.h'
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^0bdab3af725ebf1f7f83b2c4434f1f293984e36c '
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^66e2eea935bff3de575f81504ef7256a39b6ed74 '
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/clock-test.c -o "$RUNNER_TEMP/clock-test"
           "$RUNNER_TEMP/clock-test"
           cc -std=c11 -Wall -Wextra -Werror nucleus/cp-test.c -o "$RUNNER_TEMP/cp-test"
           "$RUNNER_TEMP/cp-test"
-          cc -std=c11 -Wall -Wextra -Werror nucleus/raster-test.c -o "$RUNNER_TEMP/raster-test"
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/raster-test.c -o "$RUNNER_TEMP/raster-test"
           "$RUNNER_TEMP/raster-test"
           cc -std=c11 -Wall -Wextra -Werror nucleus/plane-lut-test.c -o "$RUNNER_TEMP/plane-lut-test"
           "$RUNNER_TEMP/plane-lut-test"

@@ -4,7 +4,52 @@ from pathlib import Path
 import runpy
 import unittest
 
-check = runpy.run_path(str(Path(__file__).with_name("idle")))["check"]
+idle = runpy.run_path(str(Path(__file__).with_name("idle")))
+check = idle["check"]
+compare = idle["compare_periods"]
+
+
+class RasterComparison(unittest.TestCase):
+    def setUp(self):
+        self.data = dict(mode=dict(clock_khz=1188000, htotal=4400, vtotal=2250),
+                         timing_columns="phase head hz ht vt b timer result first after periods".split(),
+                         timing=[], interrupts={"188": 2},
+                         first=dict(sequence=30), second=dict(sequence=32))
+        for i in range(3):
+            self.data["timing"].extend([
+                [11, 0, 1188000000, 4400, 2250, 0, 100 + round(i*1e9/120), 0, 0, 0, int(i>0)],
+                [12, 0, 0, 0, 0, 0, 0, 1, int(i==0), 30+i, 0]])
+
+    def test_control(self):
+        compare(self.data, True)
+        self.assertEqual(self.data["comparison"]["endpoint_periods"], 2)
+
+    def test_resume_preserves_disagreement(self):
+        rows = self.data["timing"]
+        rows[4][6] += 10**10
+        rows[4][-1] = 1201
+        rows[5][8:10] = [1, 1234]
+        compare(self.data)
+        self.assertEqual(self.data["comparison"]["drm"], 1203)
+        self.assertEqual(self.data["comparison"]["traced_periods"], 1201)
+        rows[4][-1] = 0
+        with self.assertRaisesRegex(RuntimeError, "inconsistent"):
+            compare(self.data)
+
+    def test_extra_interrupt(self):
+        self.data["interrupts"]["188"] += 1
+        with self.assertRaisesRegex(RuntimeError, "MSI"):
+            compare(self.data, True)
+
+    def test_vrr(self):
+        self.data["timing"][2][5] = 1
+        with self.assertRaisesRegex(RuntimeError, "variable"):
+            compare(self.data, True)
+
+    def test_missing_callback(self):
+        del self.data["timing"][1]
+        with self.assertRaisesRegex(RuntimeError, "paired"):
+            compare(self.data, True)
 
 
 def event(ts, phase, result=0, layer=0):
