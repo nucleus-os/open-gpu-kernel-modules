@@ -315,13 +315,27 @@ def compare_periods(report, control=False):
                 r["head"] == c["head"] == rasters[0]["head"] and
                 (r["hz"], r["ht"], r["vt"]) ==
                 (mode["clock_khz"] * 1000, mode["htotal"], mode["vtotal"]) and
-                not r["b"] and r["timer"] and c["result"] == 1
+                not r["b"] and r["timer"]
                 for r, c in zip(rasters, callbacks)), "Unpaired callback or variable timing")
     starts = [i for i, c in enumerate(callbacks) if c["first"]]
     require(starts and starts[0] == 0 and len(starts) == (1 if control else 2),
             "Unexpected registration epochs")
     i = len(rasters) - 1 if control else starts[1]
     j = 0 if control else i - 1
+    # A raster can reach the driver during unsubscribe after DRM stops
+    # accepting callbacks. Retain that interval in the GPU sum and anchor
+    # both timelines at the same last accepted sample.
+    declined = [k for k, c in enumerate(callbacks) if c["result"] != 1]
+    if declined:
+        require(not control and j > 0 and declined == [j] and callbacks[j]["result"] == 0,
+                "Unexpected declined DRM callback")
+        prior, edge, resume = callbacks[j-1:j+2]
+        off = [e for e in report["lifecycle"] if e["phase"] == 14 and e["result"] == 0]
+        require(off and edge["mono"] < off[0]["mono"] < resume["mono"] and
+                prior["after"] == edge["before"] == edge["after"] == resume["before"] and
+                prior["stored"] == edge["prev"] == edge["stored"] == resume["prev"],
+                "Declined callback changed DRM state or missed shutoff")
+        j -= 1
     require(i > j and all(rasters[k]["timer"] > rasters[k-1]["timer"]
                           for k in range(1, len(rasters))), "Repeated or reversed raster")
     delta = rasters[i]["timer"] - rasters[j]["timer"]
@@ -330,7 +344,7 @@ def compare_periods(report, control=False):
     ticks = delta * mode["clock_khz"] * 1000
     estimate = (ticks + scale // 2) // scale
     observed = sum(r["periods"] for r in rasters[j+1:i+1])
-    report["comparison"] = dict(gpu_ns=delta, endpoint_periods=estimate,
+    report["comparison"] = dict(gpu_ns=delta, endpoint_periods=estimate, declined=len(declined),
                                 traced_periods=observed,
                                 drm=callbacks[i]["after"] - callbacks[j]["after"])
     require(estimate and abs(ticks - estimate * scale) * 32 <= scale and
@@ -367,7 +381,6 @@ def active_control(fd, device, gpu, report):
     cadence(events[:end[0]+1], report)
     require(not any(e["phase"] in (1, 3, 5, 23, 26, 27) for e in events),
             "Control contaminated")
-    compare_periods(report, control=True)
 
 
 def main():
@@ -423,8 +436,6 @@ def main():
                     capture(fd, device, gpu, report["write"], compare=True, silent=True)
                     report["control"] = dict(mode=report["mode"])
                     active_control(fd, device, gpu, report["control"])
-                    compare_periods(report)
-                    compare_periods(report["write"])
                     if args.energy:
                         pair = report["energy"] = {}
                         try:
@@ -435,6 +446,10 @@ def main():
                                             silent=name == "write", read_energy=read)
                         except (AttributeError, OSError, RuntimeError, struct.error, KeyError) as exc:
                             pair["error"] = str(exc)
+                    # A replay rejection must not prevent independent energy capture.
+                    compare_periods(report["control"], control=True)
+                    compare_periods(report)
+                    compare_periods(report["write"])
         report["status"] = "inspected" if args.inspect else "preflight" if args.preflight else "observed"
     except (OSError, RuntimeError, struct.error, KeyError) as exc:
         report["error"] = str(exc)

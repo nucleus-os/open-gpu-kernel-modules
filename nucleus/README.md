@@ -102,6 +102,13 @@ separate. Agreement during active service cannot prove continuity while
 asleep. Both endpoint methods can miss an integral slip. Never use this
 estimate as a physical retrace counter.
 
+Anchor the idle comparison at the last accepted DRM callback. A single
+declined callback immediately before unsubscribe is admissible only when
+the DRM count and stored timestamp remain unchanged through restart.
+Include its GPU interval in the sum. Reject any decline in the active
+control. Run the arithmetic checks after capture so an unexpected
+comparison cannot suppress the independent energy pair.
+
 ## Candidate fourteen silent raster qualification
 
 Use the console procedure with `--compare` and retain the JSON in a

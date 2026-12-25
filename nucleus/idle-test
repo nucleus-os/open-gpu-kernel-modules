@@ -41,6 +41,29 @@ class RasterComparison(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "MSI"):
             compare(self.data, True)
 
+    def test_declined_at_shutoff(self):
+        rows = self.data["timing"]
+        self.data["timing_columns"].extend(["mono", "before", "prev", "stored"])
+        for k, row in enumerate(rows):
+            row.extend([10*k, 30, 100, 100])
+        rows[3][7:10] = [0, 0, 30]
+        rows[5][8] = 1
+        self.data["lifecycle"] = [dict(phase=14, result=0, mono=40)]
+        compare(self.data)
+        self.assertEqual(self.data["comparison"]["declined"], 1)
+        self.assertEqual(self.data["comparison"]["traced_periods"], 2)
+        self.assertEqual(self.data["comparison"]["drm"], 2)
+        with self.assertRaisesRegex(RuntimeError, "declined"):
+            rows[5][8] = 0
+            compare(self.data, True)
+        rows[5][8] = 1
+        for field in ("stored", "after", "mono"):
+            index = self.data["timing_columns"].index(field)
+            old, rows[3][index] = rows[3][index], 999
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "shutoff"):
+                compare(self.data)
+            rows[3][index] = old
+
     def test_vrr(self):
         self.data["timing"][2][5] = 1
         with self.assertRaisesRegex(RuntimeError, "variable"):
