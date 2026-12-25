@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The three local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The four local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -16,10 +16,11 @@ no upstream submission recorded.
 | 7293bd3 | Convert NVKMS raw timestamps to monotonic time using paired clock snapshots. |
 | f451e1b | Report completions before the first interrupt with monotonic software time and sequence zero. |
 | cb25fd8 | Advertise immutable CRTC property `NV_NUCLEUS_VBLANK_CLOCK=1` while vblank is enabled. |
+| 089c289 | Rebuild plane input and tone-mapping tables from current properties on attachment. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the three commits in table order. Compare
-the resulting tree with `git diff --exit-code cb25fd8 HEAD -- kernel-open src`.
+start at the base and cherry-pick the four commits in table order. Compare
+the resulting tree with `git diff --exit-code 089c289 HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the boundary around DRM.
 Review that ID whenever the series changes.
 
@@ -69,6 +70,12 @@ The overlay persists until rollback, even when vblank is disabled.
 sudo /usr/bin/python3 -I nucleus/driver stage --kernel "$target" --recovery "$recovery" --module "$module" --sha256 "$digest"
 ```
 
+When a signed Nucleus overlay is already selected, use `replace` in place
+of `stage` after rehearsing the new build. It swaps the file atomically
+and restores the previous image if indexing or selection checks fail.
+After success, rollback still returns to stock. Retain the previous
+unsigned build and digest to reproduce a comparison.
+
 Save work before rebooting. In GRUB select the target, press **e**, append
 `nvidia-drm.vblank=1` to the Linux command line for this boot and boot
 with **Ctrl-X**. From the checkout, substitute the original kernel releases
@@ -84,6 +91,19 @@ comparison build of Nucleus for the reference run. Record mode, clock
 policy, load, timestamp residuals, zero sequences, counter continuity and
 color state across handoff before changing scheduling. A successful boot
 alone leaves those questions open.
+
+## Color handoff
+
+Run the plane table decision test with the compiler command in CI.
+It checks the same decision used by the driver. Physical qualification
+requires a display owner transition. Capture the receiving desktop's
+gamma table and appearance before and after a dark Nucleus session.
+Include plane disable followed by a detached property clear or replacement.
+Check the first reattach before changing gamma or requesting a modeset.
+The kernel diagnostic `reattach check discarded stale ILUT` indicates an
+inherited input table with neutral properties and no color change flags.
+Atomic validation can run for a test-only request. Correlate it with a
+successful commit and visual inspection before drawing conclusions.
 
 ## Recover
 

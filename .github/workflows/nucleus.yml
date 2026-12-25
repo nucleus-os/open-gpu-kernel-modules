@@ -21,7 +21,9 @@ jobs:
           base=f6913565e860631c94879f463d0f3e0a7e7da9e2
           git merge-base --is-ancestor "$base" HEAD
           git diff --exit-code "$base" HEAD -- kernel-open ':!kernel-open/nvidia-drm' src
-          git diff "$base" HEAD -- kernel-open | git patch-id --stable | grep '^fa54038b76cec47194068c1fd6a8a0d718f3c7c3 '
+          git diff "$base" HEAD -- kernel-open | git patch-id --stable | grep '^8ff7574f0a5c17e53e508b02deb7703b9670f4d5 '
+          cc -std=c11 -Wall -Wextra -Werror nucleus/plane-lut-test.c -o "$RUNNER_TEMP/plane-lut-test"
+          "$RUNNER_TEMP/plane-lut-test"
       - name: Acquire Ubuntu 26.10 generic headers and tools
         run: |
           sudo apt-get update -qq

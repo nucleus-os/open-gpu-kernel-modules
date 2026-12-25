@@ -109,6 +109,28 @@ class Overlay:
             self.index()
             raise
 
+    def replace(self, signed, recovery):
+        self.installed()
+        recovery.selected(recovery.stock)
+        # Keep both names outside depmod's module suffixes. Rename on the
+        # same filesystem so readers always see a complete signed image.
+        with tempfile.TemporaryDirectory(dir=self.module.parent) as directory:
+            previous = Path(directory) / "previous"
+            incoming = Path(directory) / "incoming"
+            os.link(self.module, previous)
+            shutil.copyfile(signed, incoming)
+            incoming.chmod(0o644)
+            try:
+                incoming.replace(self.module)
+                self.index()
+                self.installed()
+                recovery.selected(recovery.stock)
+            except BaseException:
+                previous.replace(self.module)
+                self.index()
+                self.installed()
+                raise
+
     def rollback(self):
         if self.rule.exists():
             require(self.rule.read_text() == self.content, "Unrecognized depmod rule")
@@ -174,7 +196,20 @@ def rehearse(tmp, candidate, target, recovery):
         for name in ("modules.order", "modules.builtin", "modules.builtin.modinfo"):
             (item.tree / name).touch()
         item.index()
-    trial.activate(candidate, rescue)
+    trial.activate(target.module if target.module.exists() else candidate, rescue)
+    trial.replace(candidate, rescue)
+    require(trial.module.read_bytes() == candidate.read_bytes(),
+            "Replacement did not select the new module")
+    try:
+        trial.replace(unsigned, rescue)
+    except SystemExit as error:
+        require(str(error) == "Missing overlay rule or signature", str(error))
+    else:
+        raise SystemExit("Unsigned replacement escaped validation")
+    require(trial.module.read_bytes() == candidate.read_bytes(),
+            "Failed replacement lost the previous module")
+    trial.installed()
+    rescue.selected(rescue.stock)
     trial.rollback()
     rescue.selected(rescue.stock)
     # Force post-index validation to fail and require automatic restoration.
@@ -186,14 +221,14 @@ def rehearse(tmp, candidate, target, recovery):
         raise SystemExit("Unsigned activation escaped validation")
     trial.selected(trial.stock)
     require(not trial.rule.exists() and not trial.module.exists(), "Overlay leaked")
-    print("Temporary signing, selection, rollback and failure recovery passed")
+    print("Temporary signing, selection, replacement, rollback and failure recovery passed")
 
 
 def main(args):
     target = Overlay(Path("/"), args.kernel)
     recovery = Overlay(Path("/"), args.recovery)
     require(target.kernel != recovery.kernel, "Choose a distinct stock recovery kernel")
-    if args.action in ("stage", "rollback"):
+    if args.action in ("stage", "replace", "rollback"):
         require(os.geteuid() == 0, "Run with sudo")
     else:
         require(os.geteuid() != 0, "Run unprivileged")
@@ -221,7 +256,13 @@ def main(args):
         require((live / "parameters/vblank").read_text().strip() == "Y", "Vblank disabled")
         print("Patched module loaded with vblank enabled. Physical qualification pending.")
         return
-    target.selected(target.stock)
+    if args.action == "replace" or (args.action == "rehearse" and target.module.exists()):
+        target.installed()
+        validate(target.module, target)
+        require(field(target.module, "sig_key") == field(target.stock, "sig_key"),
+                "Unexpected existing signing certificate")
+    else:
+        target.selected(target.stock)
     require(args.module and args.sha256, "Supply --module and --sha256")
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
@@ -238,13 +279,16 @@ def main(args):
             sign(candidate, target, MOK / "MOK.priv", MOK / "MOK.der")
             require(field(candidate, "sig_key") == field(target.stock, "sig_key"),
                     "Unexpected signing certificate")
-            target.activate(candidate, recovery)
+            if args.action == "replace":
+                target.replace(candidate, recovery)
+            else:
+                target.activate(candidate, recovery)
             print("Staged for next boot. Running modules unchanged.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("rehearse", "stage", "verify", "rollback"))
+    parser.add_argument("action", choices=("rehearse", "stage", "replace", "verify", "rollback"))
     parser.add_argument("--kernel", required=True)
     parser.add_argument("--recovery", required=True)
     parser.add_argument("--module", type=Path)
