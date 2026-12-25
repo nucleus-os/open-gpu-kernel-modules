@@ -27,6 +27,7 @@
 #include "nvidia-drm-helper.h"
 #include "nvidia-drm-priv.h"
 #include "nvidia-drm-crtc.h"
+#include "nvidia-drm-plane-lut.h"
 #include "nvidia-drm-connector.h"
 #include "nvidia-drm-encoder.h"
 #include "nvidia-drm-utils.h"
@@ -1231,7 +1232,8 @@ plane_req_config_update(struct drm_plane *plane,
     struct nv_drm_plane_state *nv_drm_plane_state =
         to_nv_drm_plane_state(plane_state);
     bool matrix_overrides_changed = 0;
-    bool ilut_rebuilt = false;
+    const bool rebound = plane->state->crtc != plane_state->crtc;
+    enum nv_drm_plane_lut_action ilut, tmo;
 
     if (plane_state->fb == NULL) {
         plane_req_config_disable(req_config);
@@ -1488,7 +1490,7 @@ plane_req_config_update(struct drm_plane *plane,
     req_config->flags.outputTfChanged = (old_config.outputTf != req_config->config.outputTf);
 #endif
 
-    if (crtc_state->color_mgmt_changed || (plane->state->crtc != plane_state->crtc)) {
+    if (crtc_state->color_mgmt_changed || rebound) {
         /*
          * According to the comment in the Linux kernel's
          * drivers/gpu/drm/drm_color_mgmt.c, if this property is NULL,
@@ -1541,18 +1543,30 @@ plane_req_config_update(struct drm_plane *plane,
                                &matrix_overrides_changed);
     req_config->flags.matrixOverridesChanged = matrix_overrides_changed;
 
-    if (nv_drm_plane_state->degamma_changed || crtc_state->color_mgmt_changed) {
-        ilut_rebuilt = true;
+    ilut = nv_drm_plane_lut_action(
+        rebound, nv_drm_plane_state->degamma_changed || crtc_state->color_mgmt_changed,
+        nv_drm_plane_state->degamma_tf != NV_DRM_TRANSFER_FUNCTION_DEFAULT ||
+        nv_drm_plane_state->degamma_lut != NULL ||
+        nv_drm_plane_state->degamma_multiplier != NV_DRM_S31_32_ONE ||
+        crtc_state->degamma_lut != NULL,
+        nv_drm_plane_state->degamma_drm_lut_surface != NULL, old_config.ilut.enabled);
+
+    if (ilut != NV_DRM_LUT_RETAIN) {
+        if (rebound && ilut == NV_DRM_LUT_DISABLE &&
+            nv_drm_plane_state->degamma_drm_lut_surface != NULL &&
+            !nv_drm_plane_state->degamma_changed && !crtc_state->color_mgmt_changed) {
+            /* Atomic checks include TEST_ONLY. This records the stale input,
+             * not a successful hardware commit. */
+            pr_info_ratelimited("nvidia-drm: plane %u reattach check discarded stale ILUT on CRTC %u\n",
+                                plane->base.id, plane_state->crtc->base.id);
+        }
         if (nv_drm_plane_state->degamma_drm_lut_surface != NULL) {
             kref_put(&nv_drm_plane_state->degamma_drm_lut_surface->base.refcount,
                      release_drm_lut_surface);
             nv_drm_plane_state->degamma_drm_lut_surface = NULL;
         }
 
-        if ((nv_drm_plane_state->degamma_tf  != NV_DRM_TRANSFER_FUNCTION_DEFAULT) ||
-            (nv_drm_plane_state->degamma_lut != NULL) ||
-            (nv_drm_plane_state->degamma_multiplier != NV_DRM_S31_32_ONE) ||
-            (crtc_state->degamma_lut != NULL)) {
+        if (ilut == NV_DRM_LUT_BUILD) {
 
             nv_drm_plane_state->degamma_drm_lut_surface =
                 create_drm_ilut_surface_vss(nv_dev, nv_plane,
@@ -1564,18 +1578,6 @@ plane_req_config_update(struct drm_plane *plane,
                 return ret;
             }
         }
-    }
-
-    /*
-     * Update the ILUT configuration if:
-     * - the ILUT surface was rebuilt above (degamma properties or the CRTC
-     *   color management changed), OR
-     * - plane is being re-enabled and old req_config had ILUT disabled
-     *   but DRM plane state has ILUT (blob ID didn't change, but NVKMS
-     *   needs to be notified)
-     */
-    if (ilut_rebuilt ||
-        (!old_config.ilut.enabled && (nv_drm_plane_state->degamma_drm_lut_surface != NULL))) {
 
         if (nv_drm_plane_state->degamma_drm_lut_surface != NULL) {
             req_config->config.ilut.enabled = NV_TRUE;
@@ -1606,14 +1608,19 @@ plane_req_config_update(struct drm_plane *plane,
         req_config->config.ilut.lutEntries  = old_config.ilut.lutEntries;
     }
 
-    if (nv_drm_plane_state->tmo_changed) {
+    tmo = nv_drm_plane_lut_action(
+        rebound, nv_drm_plane_state->tmo_changed, nv_drm_plane_state->tmo_lut != NULL,
+        nv_drm_plane_state->tmo_drm_lut_surface != NULL, old_config.tmo.enabled);
+    req_config->config.tmo.satCorrEnable =
+        nv_drm_plane_state->tmo_sat_corr_enable;
+    if (tmo != NV_DRM_LUT_RETAIN) {
         if (nv_drm_plane_state->tmo_drm_lut_surface != NULL) {
             kref_put(&nv_drm_plane_state->tmo_drm_lut_surface->base.refcount,
                      release_drm_lut_surface);
             nv_drm_plane_state->tmo_drm_lut_surface = NULL;
         }
 
-        if (nv_drm_plane_state->tmo_lut != NULL) {
+        if (tmo == NV_DRM_LUT_BUILD) {
             nv_drm_plane_state->tmo_drm_lut_surface =
                 create_drm_tmo_surface(nv_dev, nv_plane,
                                        nv_drm_plane_state);
@@ -1623,19 +1630,6 @@ plane_req_config_update(struct drm_plane *plane,
                 return ret;
             }
         }
-    }
-    req_config->config.tmo.satCorrEnable =
-        nv_drm_plane_state->tmo_sat_corr_enable;
-
-    /*
-     * Update the TMO configuration if:
-     * - tmo properties changed, OR
-     * - plane is being re-enabled and old req_config had TMO disabled
-     *   but DRM plane state has TMO (blob ID didn't change, but NVKMS
-     *   needs to be notified)
-     */
-    if (nv_drm_plane_state->tmo_changed ||
-        (!old_config.tmo.enabled && (nv_drm_plane_state->tmo_drm_lut_surface != NULL))) {
 
         if (nv_drm_plane_state->tmo_drm_lut_surface != NULL) {
             req_config->config.tmo.enabled = NV_TRUE;
