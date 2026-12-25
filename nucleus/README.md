@@ -1,0 +1,101 @@
+# Nucleus NVIDIA DRM qualification
+
+This branch targets the open 620.85.02 stack on Ubuntu 26.10, x86-64,
+7.3.0 generic kernels. The candidate changes only nvidia-drm. Ubuntu owns
+the other modules, firmware, userspace and both stock DKMS installations.
+Keep a distinct, bootable stock kernel until physical qualification completes.
+
+## Patch series
+
+The upstream base is NVIDIA tag `620.85.02` at
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The three local patches have
+no upstream submission recorded.
+
+| Commit | Contract |
+| --- | --- |
+| 7293bd3 | Convert NVKMS raw timestamps to monotonic time using paired clock snapshots. |
+| f451e1b | Report completions before the first interrupt with monotonic software time and sequence zero. |
+| cb25fd8 | Advertise immutable CRTC property `NV_NUCLEUS_VBLANK_CLOCK=1` while vblank is enabled. |
+
+To reproduce the kernel changes in a disposable checkout of this fork,
+start at the base and cherry-pick the three commits in table order. Compare
+the resulting tree with `git diff --exit-code cb25fd8 HEAD -- kernel-open src`.
+CI checks ancestry, the aggregate patch ID and the boundary around DRM.
+Review that ID whenever the series changes.
+
+## Build and rehearse
+
+Install the matching Ubuntu open NVIDIA DKMS package, headers for both
+kernels, build-essential, git, dkms, libelf-dev, kmod, zstd, openssl,
+initramfs-tools-core, mokutil and Python 3. Run as an ordinary user from
+the checkout root. Choose an installed stock recovery kernel distinct
+from the running target. Check that you can reach its GRUB entry.
+
+```bash
+target=$(uname -r)
+recovery=7.3.0-11-generic
+nucleus/build "$target"
+```
+
+Use the exact path and digest printed for the new candidate. The digest
+identifies the reviewed unsigned bytes. Verify the checkout before using
+the privileged command. A digest alone cannot establish trust in a build.
+
+```bash
+module=/absolute/path/to/nvidia-drm.ko
+digest=replace_with_printed_sha256
+python3 -I nucleus/driver rehearse --kernel "$target" --recovery "$recovery" --module "$module" --sha256 "$digest"
+```
+
+Each build under `nucleus/out/` contains a reproducible source tarball and
+a private DKMS tree. The build adds the target's nvidia-modeset exports as
+`modeset.symvers` after packaging. CI supplies the full build's
+`kernel-open/Module.symvers` as the second argument instead of reading
+installed DKMS exports. Never run system DKMS install on this package.
+The rehearsal checks installed ABIs and boot images, signs with a throwaway
+key and exercises selection, rollback and failure recovery under a temporary
+root. It cannot exercise Secure Boot enforcement, modesetting or scanout.
+
+## Stage one boot target
+
+The staging command requires the enrolled Ubuntu MOK and its private key
+under `/var/lib/shim-signed/mok/`. It refuses an initramfs containing
+nvidia-drm. It signs a private copy, writes only the target's
+`updates/nucleus/nvidia-drm.ko` and matching rule under `/etc/depmod.d`,
+and regenerates that kernel's module indexes. Loaded modules remain active.
+The overlay persists until rollback, even when vblank is disabled.
+
+```bash
+sudo /usr/bin/python3 -I nucleus/driver stage --kernel "$target" --recovery "$recovery" --module "$module" --sha256 "$digest"
+```
+
+Save work before rebooting. In GRUB select the target, press **e**, append
+`nvidia-drm.vblank=1` to the Linux command line for this boot and boot
+with **Ctrl-X**. From the checkout, substitute the original kernel releases
+for the example pair after reboot.
+
+```bash
+python3 -I nucleus/driver verify --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
+```
+
+Verify checks module selection, build ID, versions and vblank enablement.
+Check CRTC capability and physical presentation separately. Use the stock
+comparison build of Nucleus for the reference run. Record mode, clock
+policy, load, timestamp residuals, zero sequences, counter continuity and
+color state across handoff before changing scheduling. A successful boot
+alone leaves those questions open.
+
+## Recover
+
+If the target fails, choose the recovery kernel in GRUB without editing
+its command line. Run rollback from either kernel with the **original**
+target and recovery arguments. Reboot the target to load stock again.
+
+```bash
+sudo /usr/bin/python3 -I nucleus/driver rollback --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
+```
+
+Roll back before NVIDIA package changes, kernel removal or rebuilding the
+initramfs. If an initramfs has since absorbed the overlay, regenerate that
+image after restoring stock selection and inspect it before booting. Each
+new ABI needs its own build and qualification.

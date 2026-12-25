@@ -12,6 +12,7 @@ import tempfile
 os.environ.clear()
 os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C")
 VERSION = "620.85.02"
+MOK = Path("/var/lib/shim-signed/mok")
 
 
 def run(*args):
@@ -135,6 +136,22 @@ def stock_check(target):
             f"{target.kernel} initramfs contains NVIDIA DRM. Inspect before proceeding.")
 
 
+def check_certificate(tmp, target):
+    # --test-key can fail on an inaccessible kernel keyring even when the
+    # exact certificate is in shim's enrolled database.
+    cert = MOK / "MOK.der"
+    enrolled = tmp / "enrolled"
+    enrolled.mkdir()
+    subprocess.run(["mokutil", "--export"], cwd=enrolled, check=True)
+    require(any(path.read_bytes() == cert.read_bytes() for path in enrolled.glob("*.der")),
+            "Ubuntu signing certificate absent from enrolled MOKs")
+    serial = run("openssl", "x509", "-inform", "DER", "-in", cert,
+                 "-noout", "-serial").split("=")[1]
+    require(int(serial, 16) == int(field(target.stock, "sig_key").replace(":", ""), 16),
+            "Stock module was signed with a different certificate")
+    print("Enrolled MOK matches stock signing serial")
+
+
 def sign(module, target, key, cert):
     run(target.tree / "build/scripts/sign-file", "sha512", key, cert, module)
     require(field(module, "signer"), "Missing signature")
@@ -214,12 +231,13 @@ def main(args):
                 "Candidate digest mismatch")
         require(not field(candidate, "signer"), "Expected an unsigned candidate")
         validate(candidate, target)
+        check_certificate(tmp, target)
         if args.action == "rehearse":
             rehearse(tmp, candidate, target, recovery)
         else:
-            mok = Path("/var/lib/shim-signed/mok")
-            run("mokutil", "--test-key", mok / "MOK.der")
-            sign(candidate, target, mok / "MOK.priv", mok / "MOK.der")
+            sign(candidate, target, MOK / "MOK.priv", MOK / "MOK.der")
+            require(field(candidate, "sig_key") == field(target.stock, "sig_key"),
+                    "Unexpected signing certificate")
             target.activate(candidate, recovery)
             print("Staged for next boot. Running modules unchanged.")
 
