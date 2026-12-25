@@ -39,7 +39,8 @@ jobs:
       - name: Acquire Ubuntu 26.10 generic headers and tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y debootstrap gdb
+          sudo apt-get install -y debootstrap gdb libdrm2
+          python3 -I nucleus/idle-test
           sudo debootstrap --variant=minbase --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
             --include=build-essential,linux-headers-generic,dkms,git,kmod,zstd,libelf-dev,python3,bc,ca-certificates \
             stonking "$RUNNER_TEMP/ubuntu" https://archive.ubuntu.com/ubuntu /usr/share/debootstrap/scripts/gutsy

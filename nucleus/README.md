@@ -36,6 +36,41 @@ the resulting tree with `git diff --exit-code bdec36b HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
 
+## Console-only idle control
+
+Use candidate thirteen or later with the probe disarmed. Start with
+`python3 -I nucleus/idle --inspect PCI` using the full domain-zero PCI
+address of the GPU driving the display. Check the active framebuffer,
+mode and MSI vectors. Run `sudo /usr/bin/python3 -I nucleus/idle --preflight PCI`
+to test one sequence notification and private tracefs access. This
+desktop check cannot establish idle behavior.
+
+For one boot, remove the splash option and append
+`systemd.unit=multi-user.target vt.global_cursor_default=0` at the boot
+menu. Leave the regular boot entry unchanged. Sign in on a local VT
+and wait for startup to settle. Keep the kernel framebuffer on one
+display. Do not start a desktop, GPU monitor, compositor or renderer.
+Run `sudo /usr/bin/python3 -I nucleus/idle PCI` and retain its JSON
+outside the source tree. Do not type or switch VTs during the capture.
+Return to the usual desktop by rebooting normally.
+
+The tool reads the existing progressive mode and waits for earlier
+activity to drain. It samples GPU-wide MSI counts for five seconds,
+requests one CRTC sequence event, samples for two seconds during
+callback service, waits five seconds, samples ten seconds after
+shutoff and requests a second event. It neither sets a mode nor
+renders. A private tracefs instance uses the monotonic clock. Its
+filter admits a phase 25 disable only with zero clients in all three
+lists and both configuration bits clear. Require the matching DRM
+unregistration, an undisturbed quiet window and renewed callbacks.
+Preserve rejections and inspect transitions before repeating.
+
+Record the actual mode and GPU address. Compare MSI deltas per second
+only at the observed mode. A vector can carry other GPU activity.
+An idle vector does not prove autonomous retrace counting, and a DRM
+sequence jump can come from elapsed-time reconstruction. No RM counter
+queries or clock changes belong in this baseline.
+
 ## Candidate thirteen semaphore activity
 
 Repeat the stationary control with the selector zero. Phase 26 carries

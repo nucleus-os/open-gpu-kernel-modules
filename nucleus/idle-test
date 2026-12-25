@@ -1,0 +1,47 @@
+#!/usr/bin/python3 -I
+"""Exercise evidence gates without a display or privileges."""
+from pathlib import Path
+import runpy
+import unittest
+
+check = runpy.run_path(str(Path(__file__).with_name("idle")))["check"]
+
+
+def event(ts, phase, result=0, layer=0):
+    return dict(ts=ts, phase=phase, result=result, head=0, slot=3, layer=layer)
+
+
+class IdleEvidence(unittest.TestCase):
+    def setUp(self):
+        self.report = dict(before=dict(start=0, end=10), active=dict(start=20, end=30),
+                           quiet=dict(start=40, end=50))
+        self.events = [event(11,14,1), event(12,25,2), event(13,14,2), event(22,12),
+                       event(36,25), event(37,14), event(51,14,1), event(52,25,2),
+                       event(53,14,2), event(54,12)]
+
+    def test_bracketed_idle(self):
+        check(self.events, self.report)
+
+    def test_no_empty_list_evidence(self):
+        del self.events[4]
+        with self.assertRaisesRegex(RuntimeError, "empty-list"):
+            check(self.events, self.report)
+
+    def test_head_change(self):
+        self.events[7]["slot"] = 1
+        with self.assertRaisesRegex(RuntimeError, "head change"):
+            check(self.events, self.report)
+
+    def test_contamination(self):
+        for extra in [event(2,12), event(21,26), event(24,3), event(39,22,layer=1),
+                      event(45,12), event(49,22,layer=2)]:
+            with self.subTest(extra=extra), self.assertRaises(RuntimeError):
+                check(sorted(self.events + [extra], key=lambda e: e["ts"]), self.report)
+
+    def test_failed_resume(self):
+        with self.assertRaisesRegex(RuntimeError, "live vblank"):
+            check(self.events[:-1], self.report)
+
+
+if __name__ == "__main__":
+    unittest.main()

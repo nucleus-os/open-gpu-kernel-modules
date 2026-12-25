@@ -1,0 +1,247 @@
+#!/usr/bin/python3 -I
+"""Observe a single existing console scanout with no rendering or modeset."""
+import argparse
+import collections
+import contextlib
+import ctypes as c
+import json
+import os
+from pathlib import Path
+import re
+import select
+import struct
+import sys
+import time
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+# Read only these prefixes of libdrm-owned drmModeRes and drmModeCrtc.
+class Resources(c.Structure):
+    _fields_ = [("nfb", c.c_int), ("fbs", c.POINTER(c.c_uint32)),
+                ("count", c.c_int), ("ids", c.POINTER(c.c_uint32))]
+
+
+class Crtc(c.Structure):
+    _fields_ = [(key, c.c_uint32) for key in
+                ("id", "fb", "x", "y", "width", "height", "valid", "clock")] + [
+                    (key, c.c_uint16) for key in
+                    ("w", "hs", "he", "ht", "skew", "h", "vs", "ve", "vt", "scan")
+                ] + [("refresh", c.c_uint32), ("flags", c.c_uint32)]
+
+
+drm = c.CDLL("libdrm.so.2", use_errno=True)
+drm.drmModeGetResources.argtypes = [c.c_int]
+drm.drmModeGetResources.restype = c.POINTER(Resources)
+drm.drmModeFreeResources.argtypes = [c.POINTER(Resources)]
+drm.drmModeFreeResources.restype = None
+drm.drmModeGetCrtc.argtypes = [c.c_int, c.c_uint32]
+drm.drmModeGetCrtc.restype = c.POINTER(Crtc)
+drm.drmModeFreeCrtc.argtypes = [c.POINTER(Crtc)]
+drm.drmModeFreeCrtc.restype = None
+drm.drmCrtcQueueSequence.argtypes = [c.c_int, c.c_uint32, c.c_uint32,
+                                     c.c_uint64, c.POINTER(c.c_uint64), c.c_uint64]
+
+
+def scanout(fd):
+    res = drm.drmModeGetResources(fd)
+    require(res, "DRM resources unavailable")
+    active = []
+    try:
+        for i in range(res.contents.count):
+            crtc = drm.drmModeGetCrtc(fd, res.contents.ids[i])
+            require(crtc, "CRTC read failed")
+            try:
+                m = crtc.contents
+                if m.valid:
+                    require(m.fb and m.ht and m.vt and m.clock, "No live framebuffer")
+                    require(not (m.flags & 0x30) and m.scan <= 1, "Need progressive scanout")
+                    active.append(dict(crtc=m.id, fb=m.fb, width=m.w, height=m.h,
+                                       clock_khz=m.clock, htotal=m.ht, vtotal=m.vt,
+                                       hz=m.clock * 1000 / (m.ht * m.vt)))
+            finally:
+                drm.drmModeFreeCrtc(crtc)
+    finally:
+        drm.drmModeFreeResources(res)
+    require(len(active) == 1, f"Need one active CRTC, got {active}")
+    return active[0]
+
+
+def one_event(fd, crtc, cookie):
+    queued = c.c_uint64()
+    # RELATIVE | NEXT_ON_MISS. This requests notification, never a flip.
+    start = time.monotonic_ns()
+    if drm.drmCrtcQueueSequence(fd, crtc, 3, 1, c.byref(queued), cookie):
+        raise OSError(c.get_errno(), "Cannot queue CRTC sequence")
+    require(select.select([fd], [], [], 3)[0], "Sequence timeout")
+    data = os.read(fd, 4096)
+    end = time.monotonic_ns()
+    kind, size, tag, stamp, sequence = struct.unpack("=IIQqQ", data)
+    require((kind, size, tag) == (3, 32, cookie), "Unexpected DRM event")
+    return dict(start=start, end=end, target=queued.value, sequence=sequence, stamp=stamp)
+
+
+def irqs(device):
+    ids = {p.name for p in (device / "msi_irqs").iterdir()}
+    rows = Path("/proc/interrupts").read_text().splitlines()
+    ncpu = len(rows[0].split())
+    counts = {}
+    for row in rows[1:]:
+        key, _, values = row.partition(":")
+        if key.strip() in ids:
+            counts[key.strip()] = sum(map(int, values.split()[:ncpu]))
+    require(ids and counts.keys() == ids, "Missing GPU MSI counters")
+    return counts
+
+
+def sample(device, seconds):
+    before = irqs(device)
+    start = time.monotonic_ns()
+    time.sleep(seconds)
+    end = time.monotonic_ns()
+    after = irqs(device)
+    require(before.keys() == after.keys() and all(after[k] >= before[k] for k in before),
+            "IRQ configuration changed")
+    return dict(start=start, end=end, interrupts={k: after[k]-v for k, v in before.items()})
+
+
+@contextlib.contextmanager
+def recording(gpu):
+    instance = Path("/sys/kernel/tracing/instances") / f"nucleus-idle-{os.getpid()}"
+    instance.mkdir()
+    try:
+        (instance / "tracing_on").write_text("0")
+        (instance / "trace_clock").write_text("mono")
+        (instance / "buffer_size_kb").write_text("1024")
+        event = instance / "events/nucleus/nucleus_display"
+        # The text formatter omits list lengths. Admit a phase 25 disable
+        # only when all three client lists and both enable bits are zero.
+        (event / "filter").write_text(
+            f"gpu == {gpu} && (phase != 25 || result != 0 || "
+            "(value_a == 0 && value_b == 0 && value_c == 0))")
+        (event / "enable").write_text("1")
+        (instance / "tracing_on").write_text("1")
+        yield instance
+    finally:
+        instance.rmdir()
+
+
+def read_events(instance):
+    (instance / "tracing_on").write_text("0")
+    for stats in (instance / "per_cpu").glob("cpu*/stats"):
+        for line in stats.read_text().splitlines():
+            if "overrun" in line or "dropped events" in line:
+                require(int(line.split(":")[1]) == 0, "Trace loss")
+    events = []
+    for line in (instance / "trace").read_text().splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = re.search(r"(\d+)\.(\d+): nucleus_display: (.*)", line)
+        require(match, "Unexpected trace format: " + line[:160])
+        sec, frac, fields = match.groups()
+        ts = int(sec)*10**9 + int(frac.ljust(9, "0"))
+        events.append(dict(ts=ts, **{k: int(v) for k,v in re.findall(r"(\w+)=(-?\d+)", fields)}))
+    return events
+
+
+def check(events, report):
+    def window(name):
+        span = report[name]
+        return [e for e in events if span["start"] <= e["ts"] < span["end"]]
+
+    report["phases"] = dict(collections.Counter(e["phase"] for e in events))
+    report["lifecycle"] = [e for e in events if e["phase"] in (14, 23, 24, 25)]
+    for name in ("before", "active", "quiet"):
+        report[name]["phases"] = dict(collections.Counter(e["phase"] for e in window(name)))
+    require(not any(e["phase"] in (1, 3, 5, 23, 26) for e in events),
+            "Display update or ordinary client detected")
+    require(not any(e["phase"] == 22 and e["layer"] == 1 for e in events),
+            "Ordinary vblank work detected")
+    registrations = [e for e in events if e["phase"] == 14]
+    require([e["result"] for e in registrations] in ([1,2,0,1,2], [1,2,0,1,2,0]),
+            "Missing or unexpected DRM callback transition")
+    start, enabled, off, restart, resumed = registrations[:5]
+    require(len({e["head"] for e in registrations}) == 1, "Head changed")
+    require(report["before"]["end"] <= start["ts"] <= enabled["ts"] < off["ts"]
+            < report["quiet"]["start"] < report["quiet"]["end"] <= restart["ts"],
+            "Quiet interval not bracketed by unregistration and restart")
+    programs = [(e["result"], e["ts"], e["slot"]) for e in events
+                if e["phase"] == 25 and e["head"] == start["head"]]
+    require([x[0] for x in programs] in ([2,0,2], [2,0,2,0])
+            and len({x[2] for x in programs}) == 1 and programs[0][2] != 0xffffffff
+            and start["ts"] <= programs[0][1] <= enabled["ts"]
+            and enabled["ts"] < programs[1][1] <= off["ts"]
+            and restart["ts"] <= programs[2][1] <= resumed["ts"],
+            "Missing empty-list disable or hardware head change")
+    require(not window("before") and not window("quiet"), "Display activity during idle")
+    require(any(e["phase"] == 12 for e in window("active")) and
+            any(e["phase"] == 12 and e["ts"] >= resumed["ts"] for e in events),
+            "Missing live vblank evidence")
+
+
+def capture(fd, device, gpu, report):
+    time.sleep(6)
+    with recording(gpu) as instance:
+        report["before"] = sample(device, 5)
+        report["first"] = one_event(fd, report["mode"]["crtc"], 1)
+        report["active"] = sample(device, 2)
+        time.sleep(5)
+        report["quiet"] = sample(device, 10)
+        report["second"] = one_event(fd, report["mode"]["crtc"], 2)
+        time.sleep(0.1)
+        events = read_events(instance)
+    require(scanout(fd) == report["mode"], "Scanout changed")
+    check(events, report)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pci", help="display PCI address, e.g. 0000:01:00.0")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--inspect", action="store_true", help="read mode and IRQ routing only")
+    group.add_argument("--preflight", action="store_true", help="test trace and notification on desktop")
+    args = parser.parse_args()
+    require(re.fullmatch(r"0000:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]", args.pci),
+            "Expected a domain-zero PCI address")
+    device = Path("/sys/bus/pci/devices") / args.pci
+    require((device / "driver").resolve().name == "nvidia", "Expected NVIDIA")
+    card = Path("/dev/dri/by-path") / f"pci-{args.pci}-card"
+    bus, slot, func = map(lambda x: int(x, 16), re.split("[:.]", args.pci)[1:])
+    gpu = bus << 8 | slot << 3 | func
+    report = dict(pci=args.pci, gpu=gpu, kernel=os.uname().release)
+    try:
+        if not args.inspect:
+            require(os.geteuid() == 0, "Private tracefs instance requires root")
+            require(args.preflight or
+                    "systemd.unit=multi-user.target" in Path("/proc/cmdline").read_text().split(),
+                    "Use a one-boot text console")
+            require(Path("/sys/module/nvidia_modeset/parameters/nucleus_probe").read_text().strip() == "0",
+                    "Disarm the display probe")
+            require(Path("/sys/module/nvidia_drm/parameters/vblank").read_text().strip() == "Y",
+                    "Vblank disabled")
+        with card.open("rb", buffering=0) as stream:
+            fd = stream.fileno()
+            report["mode"] = scanout(fd)
+            report["heads"] = Path("/proc/driver/nvidia-modeset/heads").read_text().splitlines()
+            report["irqs"] = irqs(device)
+            if args.preflight:
+                with recording(gpu) as instance:
+                    report["event"] = one_event(fd, report["mode"]["crtc"], 1)
+                    time.sleep(0.25)
+                    events = read_events(instance)
+                report["phases"] = dict(collections.Counter(e["phase"] for e in events))
+                require(12 in report["phases"], "Missing DRM callback")
+            elif not args.inspect:
+                capture(fd, device, gpu, report)
+        report["status"] = "inspected" if args.inspect else "preflight" if args.preflight else "observed"
+    except (OSError, RuntimeError, struct.error) as exc:
+        report["error"] = str(exc)
+    print(json.dumps(report, indent=2))
+    return int("error" in report)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
