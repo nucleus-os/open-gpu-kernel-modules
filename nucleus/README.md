@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The fourteen local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The fifteen local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -27,12 +27,41 @@ no upstream submission recorded.
 | 80aa35e | Initialize DRM timing constants and trace calibration decisions and resets. |
 | 08967f6 | Observe registration and the previous timestamp. Isolate CRC and RM probes. |
 | d8a66ce | Bracket capture updates and sample counters across a longer idle interval. |
+| 694a57f | Pair NVKMS queued work with dispatch and trace vblank clients and raster programming. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the fourteen commits in table order. Compare
-the resulting tree with `git diff --exit-code d8a66ce HEAD -- kernel-open src`.
+start at the base and cherry-pick the fifteen commits in table order. Compare
+the resulting tree with `git diff --exit-code 694a57f HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Candidate twelve idle work
+
+Keep Ubuntu's core RM module. Run a stationary marker with no counter
+query before repeating with probe 5. Compare the interval after phase
+14 unregistration with the preceding steady interval on the same head.
+No additional vblank reference, timer or RM query is needed for tracing.
+
+* Phases 20 and 21 record queue attempts and dispatch under the worker
+  lock. A is 0 for coalescible KAPI events, 1 or 2 for immediate plain
+  or reference timers and 3 or 4 for the delayed equivalents. B pairs
+  timers by nonzero cookie. C records interrupt context. A nonzero
+  dispatch result means cancellation. Work can outnumber wakeups.
+* Phase 22 identifies the callback on the dispatching thread. Layer
+  codes 1 through 5 mean ordinary vblank, raster semaphore, raster
+  line one, nonstall and flip completion. A raster notification carries
+  hardware head in slot and observed and expected semaphore in A and B.
+  It can arrive without a phase 11 timestamp. Leave unmarked work unknown.
+* Phases 23, 24 and 25 report ordinary client changes, raster client
+  changes and software semaphore configuration. These and source 1
+  carry API head, hardware head in slot and both ordinary list lengths
+  and raster list length in A, B and C. Result bits 0 and 1 indicate
+  an RM callback handle and configured raster semaphore. A configuration
+  record alone cannot prove hardware applied the change.
+
+Only the NVKMS side of the RM boundary is visible. The core's private
+counter increments and expiry callback remain unobserved. Never infer
+expiry from a nominal 300 refreshes or from DRM unregistration.
 
 ## Candidate eleven observations
 
