@@ -1928,6 +1928,41 @@ static void nvkms_read_config_file_locked(void)
  * NVKMS KAPI functions
  ************************************************************************/
 
+#define CREATE_TRACE_POINTS
+#include "nucleus-trace.h"
+#undef CREATE_TRACE_POINTS
+
+int nvNucleusTraceEnabled(void)
+{
+    return trace_nucleus_display_enabled();
+}
+EXPORT_SYMBOL_GPL(nvNucleusTraceEnabled);
+
+void nvNucleusTrace(const struct nucleus_observation *obs, const void *slot)
+{
+    const u32 *p = slot;
+    u32 words[6] = { 0 };
+
+    if (!trace_nucleus_display_enabled())
+        return;
+
+    /* The display writes single words. Keep both samples even if they
+     * disagree. Neither a stable pair nor a callback proves freshness. */
+    if (p) {
+        words[0] = READ_ONCE(p[0]);
+        dma_rmb();
+        words[1] = READ_ONCE(p[2]);
+        words[2] = READ_ONCE(p[3]);
+        dma_rmb();
+        words[4] = READ_ONCE(p[2]);
+        words[5] = READ_ONCE(p[3]);
+        dma_rmb();
+        words[3] = READ_ONCE(p[0]);
+    }
+    trace_nucleus_display(obs, words);
+}
+EXPORT_SYMBOL_GPL(nvNucleusTrace);
+
 NvBool nvKmsKapiGetFunctionsTable
 (
     struct NvKmsKapiFunctionsTable *funcsTable

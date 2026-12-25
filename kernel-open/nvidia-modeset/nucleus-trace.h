@@ -1,0 +1,63 @@
+/* SPDX-License-Identifier: MIT */
+#undef TRACE_SYSTEM
+#define TRACE_SYSTEM nucleus
+
+#if !defined(NUCLEUS_TRACE_H) || defined(TRACE_HEADER_MULTI_READ)
+#define NUCLEUS_TRACE_H
+#include <linux/tracepoint.h>
+#include "nucleus-display.h"
+
+TRACE_EVENT(nucleus_display,
+    TP_PROTO(const struct nucleus_observation *obs, const u32 *words),
+    TP_ARGS(obs, words),
+    TP_STRUCT__entry(
+        __field(u64, mono_ns)
+        __field(u32, phase)
+        __field(u32, gpu)
+        __field(u32, head)
+        __field(u32, layer)
+        __field(u32, crtc)
+        __field(u32, plane)
+        __field(u32, fb)
+        __field(u32, slot)
+        __field(int, result)
+        __field(u64, fence_context)
+        __field(u64, fence_seqno)
+        __field(u32, state0)
+        __field(u32, low0)
+        __field(u32, high0)
+        __field(u32, state1)
+        __field(u32, low1)
+        __field(u32, high1)
+    ),
+    TP_fast_assign(
+        __entry->mono_ns = ktime_get_ns();
+        __entry->phase = obs->phase;
+        __entry->gpu = obs->gpu;
+        __entry->head = obs->head;
+        __entry->layer = obs->layer;
+        __entry->crtc = obs->crtc;
+        __entry->plane = obs->plane;
+        __entry->fb = obs->fb;
+        __entry->slot = obs->slot;
+        __entry->result = obs->result;
+        __entry->fence_context = obs->fence_context;
+        __entry->fence_seqno = obs->fence_seqno;
+        __entry->state0 = words[0];
+        __entry->low0 = words[1];
+        __entry->high0 = words[2];
+        __entry->state1 = words[3];
+        __entry->low1 = words[4];
+        __entry->high1 = words[5];
+    ),
+    TP_printk("phase=%u gpu=%u head=%u layer=%u slot=%u fb=%u result=%d",
+              __entry->phase, __entry->gpu, __entry->head, __entry->layer,
+              __entry->slot, __entry->fb, __entry->result)
+);
+#endif
+
+#undef TRACE_INCLUDE_PATH
+#define TRACE_INCLUDE_PATH .
+#undef TRACE_INCLUDE_FILE
+#define TRACE_INCLUDE_FILE nucleus-trace
+#include <trace/define_trace.h>

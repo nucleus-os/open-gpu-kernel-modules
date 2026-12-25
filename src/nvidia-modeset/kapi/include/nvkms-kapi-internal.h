@@ -145,6 +145,8 @@ struct NvKmsKapiDevice {
     NvU32 numLayers[NVKMS_KAPI_MAX_HEADS];
 
     struct NvKmsKapiNisoSurface notifier;
+    /* Protected by pSema. Revoked before notifier memory is unmapped. */
+    const NvU8 *traceNotifier;
     struct NvKmsKapiNisoSurface semaphore;
 
     NvU32 numDisplaySemaphores;

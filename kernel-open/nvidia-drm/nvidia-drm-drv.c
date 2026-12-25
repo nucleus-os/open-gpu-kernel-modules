@@ -41,6 +41,7 @@
 #if defined(NV_DRM_AVAILABLE)
 
 #include "nv_drm_common_ioctl.h"
+#include "nucleus-display.h"
 
 #if defined(NV_DRM_DRMP_H_PRESENT)
 #include <drm/drmP.h>
@@ -1930,7 +1931,18 @@ static long nv_drm_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
                                    &objects_count);
     }
 
-    retcode = drm_ioctl(filp, cmd, arg);
+    if (cmd == DRM_IOCTL_MODE_ATOMIC && nvNucleusTraceEnabled()) {
+        struct nucleus_observation obs = {
+            .phase = NUCLEUS_IOCTL_ENTER, .gpu = to_nv_device(dev)->gpu_info.gpu_id,
+        };
+        nvNucleusTrace(&obs, NULL);
+        retcode = drm_ioctl(filp, cmd, arg);
+        obs.phase = NUCLEUS_IOCTL_EXIT;
+        obs.result = retcode;
+        nvNucleusTrace(&obs, NULL);
+    } else {
+        retcode = drm_ioctl(filp, cmd, arg);
+    }
 
     if (cmd == DRM_IOCTL_MODE_REVOKE_LEASE && objects) {
         if (retcode == 0) {

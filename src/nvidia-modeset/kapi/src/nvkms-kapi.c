@@ -37,6 +37,7 @@
 #include "nvkms-kapi-private.h"
 #include "nvkms-kapi-internal.h"
 #include "nvkms-kapi-notifiers.h"
+#include "../../../../kernel-open/common/inc/nucleus-display.h"
 
 #include "nv_smg.h"
 
@@ -402,6 +403,11 @@ failed:
  */
 static void KmsFreeDevice(struct NvKmsKapiDevice *device)
 {
+    if (device->pSema != NULL) {
+        nvkms_sema_down(device->pSema);
+        device->traceNotifier = NULL;
+        nvkms_sema_up(device->pSema);
+    }
     /* Free notifier and semaphore memory */
 
     nvKmsKapiFreeNisoSurface(device, &device->semaphore);
@@ -587,6 +593,10 @@ static NvBool KmsAllocateDevice(struct NvKmsKapiDevice *device)
             device->gpuId);
         goto done;
     }
+
+    nvkms_sema_down(device->pSema);
+    device->traceNotifier = device->notifier.pLinearAddress;
+    nvkms_sema_up(device->pSema);
 
     /* Allocate semaphore memory in video memory whenever available */
     if (!nvKmsKapiAllocateSemaphores(device, !device->isSOC)) {
@@ -2837,6 +2847,26 @@ static void NvKmsKapiCursorConfigToKms(
     }
 }
 
+static void TraceNotifier(struct NvKmsKapiDevice *device, NvU32 head,
+                          NvU32 layer, NvU32 index, enum nucleus_phase phase)
+{
+    struct nucleus_observation obs = {
+        .phase = phase, .gpu = device->gpuId, .head = head,
+        .layer = layer, .slot = index,
+    };
+    if (!nvNucleusTraceEnabled() || head >= NVKMS_KAPI_MAX_HEADS ||
+        layer >= NVKMS_MAX_LAYERS_PER_HEAD ||
+        index >= NVKMS_KAPI_MAX_NOTIFERS_PER_LAYER)
+        return;
+
+    nvkms_sema_down(device->pSema);
+    if (device->traceNotifier != NULL) {
+        nvNucleusTrace(&obs, phase == NUCLEUS_DISABLE ? NULL :
+            device->traceNotifier + NVKMS_KAPI_NOTIFIER_OFFSET(head, layer, index));
+    }
+    nvkms_sema_up(device->pSema);
+}
+
 static NvBool NvKmsKapiOverlayLayerConfigToKms(
     struct NvKmsKapiDevice *device,
     const struct NvKmsKapiLayerRequestedConfig *layerRequestedConfig,
@@ -3044,6 +3074,8 @@ static NvBool NvKmsKapiOverlayLayerConfigToKms(
          * only validated configuration is expected
          * to commit.
          */
+        TraceNotifier(device, head, layer, nextIndex,
+                      layerConfig->surface ? NUCLEUS_ARM : NUCLEUS_DISABLE);
         device->layerState[head][layer].
             currFlipNotifierIndex = nextIndex;
     }
@@ -3252,6 +3284,8 @@ static NvBool NvKmsKapiPrimaryLayerConfigToKms(
          * only validated configuration is expected
          * to commit.
          */
+        TraceNotifier(device, head, NVKMS_MAIN_LAYER, nextIndex,
+                      layerConfig->surface ? NUCLEUS_ARM : NUCLEUS_DISABLE);
         device->layerState[head][NVKMS_MAIN_LAYER].
             currFlipNotifierIndex = nextIndex;
     }
@@ -3957,6 +3991,12 @@ void nvKmsKapiHandleEventQueueChange
                     kmsEventParams.reply.event.u.flipOccurred.head;
                 kapiEvent.u.flipOccurred.layer =
                     kmsEventParams.reply.event.u.flipOccurred.layer;
+                /* The deferred event identifies no slot. Sample both without
+                 * consulting the mutable submission index. */
+                for (NvU32 i = 0; i < NVKMS_KAPI_MAX_NOTIFERS_PER_LAYER; i++) {
+                    TraceNotifier(device, kapiEvent.u.flipOccurred.head,
+                                  kapiEvent.u.flipOccurred.layer, i, NUCLEUS_CALLBACK);
+                }
                 break;
             default:
                 continue;

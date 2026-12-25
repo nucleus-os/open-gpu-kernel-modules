@@ -26,6 +26,8 @@
 
 #include "nvidia-drm-priv.h"
 #include "nvidia-drm-modeset.h"
+#include "nvidia-drm-fb.h"
+#include "nucleus-display.h"
 #include "nvidia-drm-connector.h"
 #include "nvidia-drm-crtc.h"
 #include "nvidia-drm-os-interface.h"
@@ -409,6 +411,8 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
     struct NvKmsKapiRequestedModeSetConfig *requested_config =
         &(to_nv_atomic_state(state)->config);
     struct NvKmsKapiModeSetReplyConfig reply_config = { };
+    struct nucleus_observation obs = { .gpu = nv_dev->gpu_info.gpu_id };
+    bool tracing = commit && nvNucleusTraceEnabled();
     struct drm_crtc *crtc;
     struct drm_crtc_state *old_crtc_state, *new_crtc_state;
     int i;
@@ -438,6 +442,31 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
 
         if (ret) {
             return ret;
+        }
+    }
+
+    /* Fence conversion can transfer the last plane reference to a callback. */
+    if (tracing) {
+        struct drm_plane *plane;
+        struct drm_plane_state *old, *next;
+        obs.phase = NUCLEUS_APPLY;
+        nvNucleusTrace(&obs, NULL);
+        for_each_oldnew_plane_in_state(state, plane, old, next, i) {
+            struct drm_crtc *owner = next->crtc ? next->crtc : old->crtc;
+            struct nucleus_observation layer = {
+                .phase = NUCLEUS_PLANE, .gpu = obs.gpu, .plane = plane->base.id,
+                .fb = next->fb ? next->fb->base.id : 0,
+            };
+            if (!owner || plane->type == DRM_PLANE_TYPE_CURSOR)
+                continue;
+            layer.head = to_nv_crtc(owner)->head;
+            layer.crtc = owner->base.id;
+            layer.layer = to_nv_plane(plane)->layer_idx;
+            if (next->fence) {
+                layer.fence_context = next->fence->context;
+                layer.fence_seqno = next->fence->seqno;
+            }
+            nvNucleusTrace(&layer, NULL);
         }
     }
 
@@ -482,6 +511,11 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
                                              new_crtc_state);
 
             if (ret != 0) {
+                if (tracing) {
+                    obs.phase = NUCLEUS_REJECT;
+                    obs.result = ret;
+                    nvNucleusTrace(&obs, NULL);
+                }
                 return ret;
             }
         }
@@ -504,10 +538,13 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
          nv_drm_write_combine_flush();
     }
 
-    if (!nvKms->applyModeSetConfig(nv_dev->pDevice,
-                                   requested_config,
-                                   &reply_config,
-                                   commit)) {
+    ret = nvKms->applyModeSetConfig(nv_dev->pDevice, requested_config,
+                                    &reply_config, commit) ? 0 : -EINVAL;
+    if (tracing) {
+        obs.phase = ret ? NUCLEUS_REJECT : NUCLEUS_ACCEPT;
+        nvNucleusTrace(&obs, NULL);
+    }
+    if (ret) {
         return -EINVAL;
     }
 
