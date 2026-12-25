@@ -5407,8 +5407,21 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
     /* Preserve the exact timer used for this deferred callback. Never
      * enable a raster interrupt or acquire a vblank reference for tracing. */
     if (nvNucleusTraceEnabled()) {
-        nvNucleusRaster(pDevEvo->pSubDevices[pDispEvo->displayOwner]->gpuId,
-                        apiHead, rgHwTimestamp, adjustedTimestamp);
+        const NVHwModeTimingsEvo *t = &pDispEvo->headState[head].timings;
+        struct nucleus_observation obs = {
+            .phase = NUCLEUS_RASTER,
+            .gpu = pDevEvo->pSubDevices[pDispEvo->displayOwner]->gpuId,
+            .head = apiHead, .raster_timer = rgHwTimestamp,
+            .active_raw_ns = adjustedTimestamp,
+            .trigger_line = pApiHeadState->rgSemaInfo.triggerLine,
+            .blank_start = t->rasterBlankStart.y, .blank_end = t->rasterBlankEnd.y,
+            .htotal = t->rasterSize.x, .vtotal = t->rasterSize.y,
+            .pixel_hz = t->pixelClockHz,
+            .to_active_ns = pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs,
+            .cal_gpu_ns = pDevEvo->calGpuNs, .cal_cpu_raw_ns = pDevEvo->calCpuRawNs,
+            .cal_before_ns = pDevEvo->calBeforeNs, .cal_after_ns = pDevEvo->calAfterNs,
+        };
+        nvNucleusRaster(&obs);
     }
 
     return adjustedTimestamp;

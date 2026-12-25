@@ -36,6 +36,7 @@
 #include "nvkms-hdmi.h"
 #include "nvkms-modepool.h"
 #include "nvkms-evo.h"
+#include "../../../kernel-open/common/inc/nucleus-display.h"
 #include "nvkms-flip.h"
 #include "nvkms-hw-flip.h"
 #include "nvkms-dma.h"
@@ -8867,15 +8868,20 @@ void nvUpdateGpuCpuTimeDiff(NVDevEvoPtr pDevEvo)
                               NV2080_TIMER_GPU_CPU_TIME_CPU_CLK_ID_PROCESSOR_CPU);
     params.sampleCount = 1;
 
+    pDevEvo->calBeforeNs = nvNucleusRawNs();
     ret = nvRmApiControl(nvEvoGlobal.clientHandle,
                          pDevEvo->pSubDevices[0]->handle,
                          NV2080_CTRL_CMD_TIMER_GET_GPU_CPU_TIME_CORRELATION_INFO,
                          &params,
                          sizeof(params));
+    pDevEvo->calAfterNs = nvNucleusRawNs();
 
     if (ret == NVOS_STATUS_SUCCESS) {
+        pDevEvo->calGpuNs = params.samples[0].gpuTime;
+        pDevEvo->calCpuRawNs = params.samples[0].cpuTime;
         pDevEvo->gpuCpuTimeDiff = params.samples[0].gpuTime - params.samples[0].cpuTime;
     } else {
+        pDevEvo->calGpuNs = pDevEvo->calCpuRawNs = 0;
         pDevEvo->gpuCpuTimeDiff = 0;
         nvEvoLogDev(pDevEvo, EVO_LOG_WARN, "Failed to calculate GPU-CPU timer difference");
     }

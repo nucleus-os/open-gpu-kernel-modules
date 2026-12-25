@@ -25,6 +25,18 @@ TRACE_EVENT(nucleus_display,
         __field(u64, fence_seqno)
         __field(u64, raster_timer)
         __field(u64, active_raw_ns)
+        __field(u64, sample_raw_ns)
+        __field(u32, trigger_line)
+        __field(u32, blank_start)
+        __field(u32, blank_end)
+        __field(u32, htotal)
+        __field(u32, vtotal)
+        __field(u64, pixel_hz)
+        __field(u64, to_active_ns)
+        __field(u64, cal_gpu_ns)
+        __field(u64, cal_cpu_raw_ns)
+        __field(u64, cal_before_ns)
+        __field(u64, cal_after_ns)
         __field(u32, state0)
         __field(u32, low0)
         __field(u32, high0)
@@ -34,6 +46,18 @@ TRACE_EVENT(nucleus_display,
     ),
     TP_fast_assign(
         __entry->mono_ns = ktime_get_ns();
+        __entry->sample_raw_ns = ktime_get_raw_ns();
+        __entry->trigger_line = obs->trigger_line;
+        __entry->blank_start = obs->blank_start;
+        __entry->blank_end = obs->blank_end;
+        __entry->htotal = obs->htotal;
+        __entry->vtotal = obs->vtotal;
+        __entry->pixel_hz = obs->pixel_hz;
+        __entry->to_active_ns = obs->to_active_ns;
+        __entry->cal_gpu_ns = obs->cal_gpu_ns;
+        __entry->cal_cpu_raw_ns = obs->cal_cpu_raw_ns;
+        __entry->cal_before_ns = obs->cal_before_ns;
+        __entry->cal_after_ns = obs->cal_after_ns;
         __entry->phase = obs->phase;
         __entry->gpu = obs->gpu;
         __entry->head = obs->head;

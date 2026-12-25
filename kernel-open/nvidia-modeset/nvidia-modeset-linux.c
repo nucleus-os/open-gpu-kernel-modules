@@ -1992,13 +1992,14 @@ void nvNucleusRevoke(struct nucleus_mapping *map)
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
 }
 
-void nvNucleusRaster(unsigned int gpu, unsigned int head,
-                     unsigned long long timer, unsigned long long active)
+unsigned long long nvNucleusRawNs(void)
 {
-    struct nucleus_observation obs = {
-        .phase = NUCLEUS_RASTER, .gpu = gpu, .head = head,
-        .raster_timer = timer, .active_raw_ns = active,
-    };
+    return ktime_get_raw_ns();
+}
+
+void nvNucleusRaster(struct nucleus_observation *obs)
+{
+    const unsigned int gpu = obs->gpu, head = obs->head;
     struct nucleus_mapping *map, *match = NULL;
     unsigned long flags;
 
@@ -2015,8 +2016,8 @@ void nvNucleusRaster(unsigned int gpu, unsigned int head,
     }
     if (match) {
         const unsigned char *base = match->primary + head * match->head_stride;
-        for (obs.slot = 0; obs.slot < 2; obs.slot++)
-            nvNucleusTrace(&obs, base + obs.slot * match->slot_stride);
+        for (obs->slot = 0; obs->slot < 2; obs->slot++)
+            nvNucleusTrace(obs, base + obs->slot * match->slot_stride);
     }
 out:
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);

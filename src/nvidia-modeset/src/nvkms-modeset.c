@@ -77,6 +77,7 @@
  */
 
 #include "nvkms-evo.h"
+#include "nucleus-raster.h"
 #include "nvkms-types.h"
 #include "nvkms-dpy.h"
 #include "nvkms-rm.h"
@@ -3054,50 +3055,13 @@ static void CalculateRgTriggerToActiveLineOffset(NVDispEvoPtr pDispEvo,
     const NvU32 head = nvGetPrimaryHwHead(pDispEvo, apiHead);
     const NVDispHeadStateEvoRec *pHeadState = &pDispEvo->headState[head];
     const NVHwModeTimingsEvo *pTimings = &pHeadState->timings;
-    NvU32 linesToFirstActive = 0;
-    NvU32 firstActiveLine = pTimings->rasterBlankEnd.y + 1;
-    NvU64 lineTimeNs = 0;
 
-    pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs = 0;
-
-    /*
-     * Timing must be valid at this point - this function is only called
-     * during modeset (after timing validation) or registration (when head
-     * is active with valid timing).
-     */
     nvAssert(pTimings->pixelClockHz != 0 && pTimings->rasterSize.x != 0);
-
-    /* rgTriggerLine must be in blanking region. */
-    nvAssert(rgTriggerLine <= pTimings->rasterBlankEnd.y ||
-             (rgTriggerLine >= pTimings->rasterBlankStart.y && rgTriggerLine < pTimings->rasterSize.y));
-
-    // Calculate number of lines from RG trigger line to first active line
-    if (rgTriggerLine <= pTimings->rasterBlankEnd.y) {
-        // Trigger line is in vsync or vertical back porch (0 to rasterBlankEnd.y)
-        linesToFirstActive = firstActiveLine - rgTriggerLine;
-    } else if (rgTriggerLine >= pTimings->rasterBlankStart.y && rgTriggerLine < pTimings->rasterSize.y) {
-        // Trigger line is in vertical front porch (rasterBlankStart.y to rasterSize.y - 1)
-        linesToFirstActive = (pTimings->rasterSize.y - rgTriggerLine) + firstActiveLine;
-    }
-
-    /*
-     * Calculate time per line in nanoseconds:
-     *   lineTimeNs = (horizontal_pixels * 1,000,000,000) / pixel_clock_hz
-     *
-     * Overflow safety: rasterSize.x (NvU16 max 65535) * 1 billion = ~65 trillion,
-     * which fits easily in NvU64 (max ~18 quintillion).
-     *
-     * Precision: Integer division truncation is sub-nanosecond per line.
-     * Example for 8K@60Hz (rasterSize.x=8200, pixelClock=2376000000 Hz):
-     * 8200 * 1e9 / 2.376e9 = 3451.178 ns, truncated to 3451 ns (error
-     * ~0.18 ns/line). Accumulated over vertical blanking lines (~45-180),
-     * total error is tens of nanoseconds - negligible for vblank timestamp
-     * purposes.
-     */
-    lineTimeNs = ((NvU64)pTimings->rasterSize.x * 1000000000ULL) / pTimings->pixelClockHz;
-
-    // Calculate total offset in nanoseconds
-    pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs = (NvU64)linesToFirstActive * lineTimeNs;
+    nvAssert(rgTriggerLine <= pTimings->rasterBlankEnd.y);
+    pApiHeadState->rgSemaInfo.triggerLine = rgTriggerLine;
+    pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs =
+        nvNucleusActiveOffset(pTimings->rasterBlankEnd.y, rgTriggerLine,
+                              pTimings->rasterSize.x, pTimings->pixelClockHz);
 }
 
 static void SetupVBlankRgSemaphoreForApiHead(
@@ -3111,7 +3075,7 @@ static void SetupVBlankRgSemaphoreForApiHead(
     const NVDispHeadStateEvoRec *pHeadState = &pDispEvo->headState[head];
     NVEvoDmaPtr pDma = &pDevEvo->rgSemaDma[head].dma;
     NVSurfaceDescriptor *pSurfaceDesc = NULL;
-    NvU16 rasterLine = pHeadState->timings.rasterBlankStart.y;
+    NvU16 rasterLine = nvNucleusTriggerLine(pHeadState->timings.rasterBlankEnd.y);
 
     /* Check if already configured */
     if (pApiHeadState->rgSemaInfo.configured) {
@@ -3245,7 +3209,7 @@ static void EnableVBlankRgSemaphoreInterruptOneApiHead(
     /*
      * Program requested RG semaphore vblank interrupts every modeset.
      * This is required because modeset can change the apiHead=>hwHead
-     * mapping and head timings (e.g., rasterBlankStart.y).
+     * mapping and head timings (e.g., rasterBlankEnd.y).
      */
     SetupVBlankRgSemaphoreForApiHead(pDispEvo, apiHead, head, pUpdateState);
 }

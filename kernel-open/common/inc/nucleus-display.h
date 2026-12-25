@@ -15,6 +15,9 @@ struct nucleus_observation {
     int result;
     unsigned long long fence_context, fence_seqno;
     unsigned long long raster_timer, active_raw_ns;
+    unsigned int trigger_line, blank_start, blank_end, htotal, vtotal;
+    unsigned long long pixel_hz, to_active_ns;
+    unsigned long long cal_gpu_ns, cal_cpu_raw_ns, cal_before_ns, cal_after_ns;
 };
 
 /* Embedded in the KAPI device. Only the Linux trace provider traverses
@@ -27,8 +30,8 @@ struct nucleus_mapping {
 
 void nvNucleusPublish(struct nucleus_mapping *map);
 void nvNucleusRevoke(struct nucleus_mapping *map);
-void nvNucleusRaster(unsigned int gpu, unsigned int head,
-                     unsigned long long timer, unsigned long long active);
+unsigned long long nvNucleusRawNs(void);
+void nvNucleusRaster(struct nucleus_observation *obs);
 int nvNucleusTraceEnabled(void);
 void nvNucleusTrace(const struct nucleus_observation *obs, const void *slot);
 #endif

@@ -1330,6 +1330,7 @@ typedef struct _NVEvoDevRec {
 
     /* GPU-CPU timer difference (gpuTime - cpuTime) */
     NvS64 gpuCpuTimeDiff;
+    NvU64 calBeforeNs, calAfterNs, calGpuNs, calCpuRawNs;
 
     /* Timer to periodically refresh gpuCpuTimeDiff to handle timer drift */
     nvkms_timer_handle_t *gpuCpuTimeDiffRefreshTimer;
@@ -2059,6 +2060,7 @@ typedef struct _NVDispApiHeadStateEvoRec {
 #define NVKMS_VBLANK_INTR_SEMAPHORE_INDEX (NVKMS_MAX_RG_SEMAPHORES_PER_HEAD - 1)
 
     struct {
+        NvU16 triggerLine;
         NvU64 triggerToActiveOffsetNs; /* Offset from RG trigger to first active line (nanoseconds) */
         NvBool configured : 1;
     } rgSemaInfo;
