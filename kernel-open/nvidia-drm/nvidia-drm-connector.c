@@ -501,7 +501,7 @@ static int nv_drm_connector_atomic_get_property(
         *val = nv_connector_state->output_bpc;
         return 0;
     } else if (property == nv_dev->nv_hdcp_level_property) {
-        *val = nv_conn->cp;
+        *val = nv_drm_cp_level(&nv_conn->cp);
         return 0;
     }
 
@@ -905,7 +905,7 @@ nv_drm_connector_new(struct drm_device *dev,
     nv_connector->internal = internal;
     nv_connector->modeset_permission_filep = NULL;
     nv_connector->modeset_permission_crtc = NULL;
-    nv_connector->cp = NVKMS_CONTENT_PROTECTION_OFF;
+    atomic_set(&nv_connector->cp, 0); /* OFF, no pending event */
 
     strcpy(nv_connector->dpAddress, dpAddress);
 
@@ -1111,10 +1111,11 @@ bool nv_drm_connector_revoke_permissions(struct drm_device *dev,
 }
 
 /*
- * The caller must hold dev->mode_config.mutex (for nv_connector->cp) and
- * dev->mode_config.connection_mutex (for calling drm_hdcp_update_content_protection).
+ * The caller holds connection_mutex for connector state and supplies
+ * one coherent NVKMS snapshot for the entire property decision.
  */
-void nv_drm_connector_update_content_protection(struct nv_drm_connector *nv_connector)
+void nv_drm_connector_update_content_protection(struct nv_drm_connector *nv_connector,
+                                                enum NvKmsContentProtection cp)
 {
 #ifdef NV_DRM_SUPPORT_CONTENT_PROTECTION_PROPERTY
     struct drm_connector *connector = &nv_connector->base;
@@ -1125,7 +1126,6 @@ void nv_drm_connector_update_content_protection(struct nv_drm_connector *nv_conn
     bool update_cp = false;
     unsigned int cp_val;
 
-    WARN_ON(!mutex_is_locked(&dev->mode_config.mutex));
     WARN_ON(!drm_modeset_is_locked(&dev->mode_config.connection_mutex));
 
     state = connector->state;
@@ -1134,21 +1134,21 @@ void nv_drm_connector_update_content_protection(struct nv_drm_connector *nv_conn
 
     if ((content_protection == DRM_MODE_CONTENT_PROTECTION_DESIRED) &&
         (hdcp_content_type == DRM_MODE_HDCP_CONTENT_TYPE0)) {
-        if ((nv_connector->cp == NVKMS_CONTENT_PROTECTION_HDCP1X_ON) ||
-            (nv_connector->cp == NVKMS_CONTENT_PROTECTION_HDCP2X_TYPE0_ON) ||
-            (nv_connector->cp == NVKMS_CONTENT_PROTECTION_HDCP2X_TYPE1_ON)) {
+        if ((cp == NVKMS_CONTENT_PROTECTION_HDCP1X_ON) ||
+            (cp == NVKMS_CONTENT_PROTECTION_HDCP2X_TYPE0_ON) ||
+            (cp == NVKMS_CONTENT_PROTECTION_HDCP2X_TYPE1_ON)) {
             cp_val = DRM_MODE_CONTENT_PROTECTION_ENABLED;
             update_cp = true;
         }
     } else if ((content_protection == DRM_MODE_CONTENT_PROTECTION_DESIRED) &&
              (hdcp_content_type == DRM_MODE_HDCP_CONTENT_TYPE1)) {
-        if (nv_connector->cp == NVKMS_CONTENT_PROTECTION_HDCP2X_TYPE1_ON) {
+        if (cp == NVKMS_CONTENT_PROTECTION_HDCP2X_TYPE1_ON) {
             cp_val = DRM_MODE_CONTENT_PROTECTION_ENABLED;
             update_cp = true;
         }
     } else if (content_protection == DRM_MODE_CONTENT_PROTECTION_ENABLED) {
-        if ((nv_connector->cp == NVKMS_CONTENT_PROTECTION_OFF) || 
-            (nv_connector->cp == NVKMS_CONTENT_PROTECTION_FAILED)) {
+        if ((cp == NVKMS_CONTENT_PROTECTION_OFF) ||
+            (cp == NVKMS_CONTENT_PROTECTION_FAILED)) {
             cp_val = DRM_MODE_CONTENT_PROTECTION_DESIRED;
             update_cp = true;
         }

@@ -32,9 +32,11 @@
 #endif
 
 #include <drm/drm_connector.h>
+#include <linux/atomic.h>
 
 #include "nvtypes.h"
 #include "nvkms-api-types.h"
+#include "nvidia-drm-cp.h"
 
 enum nv_drm_allm_mode {
     NV_DRM_ALLM_MODE_DISABLED        = 0,
@@ -53,8 +55,7 @@ struct nv_drm_connector {
     struct nv_drm_encoder *nv_detected_encoder;
     struct edid *edid;
 
-    enum NvKmsContentProtection cp;
-    bool cp_event_pending;
+    atomic_t cp;
 
     /*
      * The HDCP topology the display reported, named by id through the
@@ -138,7 +139,8 @@ nv_drm_get_connector(struct drm_device *dev,
 
 bool nv_drm_connector_revoke_permissions(struct drm_device *dev,
                                          struct nv_drm_connector *nv_connector);
-void nv_drm_connector_update_content_protection(struct nv_drm_connector *nv_connector);
+void nv_drm_connector_update_content_protection(struct nv_drm_connector *nv_connector,
+                                                enum NvKmsContentProtection cp);
 int nv_drm_connector_update_topology_property(struct nv_drm_connector *nv_connector,
                                               const void *topology);
 

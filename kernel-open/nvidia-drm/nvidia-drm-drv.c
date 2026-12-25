@@ -815,23 +815,26 @@ static void nv_drm_handle_content_protection_event_work(struct work_struct *work
     struct drm_connector *connector;
     struct drm_connector_list_iter conn_iter;
 
-    mutex_lock(&dev->mode_config.mutex);
+    /* Never hold the encoder lookup mutex while waiting for a modeset.
+     * The commit can be waiting for a flip behind a connector event on
+     * the same NVKMS thread. The iterator pins each connector, and only
+     * connection_mutex is needed to update its DRM state. */
     drm_modeset_lock(&dev->mode_config.connection_mutex, NULL);
 
     drm_connector_list_iter_begin(dev, &conn_iter);
 
     drm_for_each_connector_iter(connector, &conn_iter) {
         struct nv_drm_connector *nv_connector = to_nv_connector(connector);
-        if (nv_connector->cp_event_pending) {
-            nv_connector->cp_event_pending = false;
-            nv_drm_connector_update_content_protection(nv_connector);
+        enum NvKmsContentProtection cp;
+
+        if (nv_drm_cp_take(&nv_connector->cp, &cp)) {
+            nv_drm_connector_update_content_protection(nv_connector, cp);
         }
     }
 
     drm_connector_list_iter_end(&conn_iter);
 
     drm_modeset_unlock(&dev->mode_config.connection_mutex);
-    mutex_unlock(&dev->mode_config.mutex);
 }
 
 static int nv_drm_dev_load(struct drm_device *dev)

@@ -556,7 +556,9 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
 
         for_each_new_connector_in_state(state, connector, connector_state, j) {
             if (connector->state->content_protection == DRM_MODE_CONTENT_PROTECTION_DESIRED) {
-                nv_drm_connector_update_content_protection(to_nv_connector(connector));
+                struct nv_drm_connector *nv_connector = to_nv_connector(connector);
+                nv_drm_connector_update_content_protection(
+                    nv_connector, nv_drm_cp_level(&nv_connector->cp));
             }
         }
     }

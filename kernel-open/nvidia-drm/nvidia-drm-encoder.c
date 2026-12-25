@@ -317,8 +317,7 @@ void nv_drm_handle_display_cp_change(struct nv_drm_device *nv_dev,
      * Defer the DRM content protection update to a workqueue so that it
      * doesn't block flip events while waiting for dev->mode_config.connection_mutex.
      */
-    nv_encoder->nv_connector->cp = cp;
-    nv_encoder->nv_connector->cp_event_pending = true;
+    nv_drm_cp_publish(&nv_encoder->nv_connector->cp, cp);
     mutex_unlock(&dev->mode_config.mutex);
     schedule_delayed_work(&nv_dev->content_protection_event_work, 0);
 }
