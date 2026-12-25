@@ -301,6 +301,9 @@ NvBool nvReadCRC32Evo(NVDispEvoPtr pDispEvo, NvU32 head,
                       CRC32NotifierCrcOut *crcOut /* out */);
 void nvNucleusStartProbe(NVDispEvoPtr pDispEvo, NvU32 head);
 void nvNucleusCancelProbe(NVDevEvoPtr pDevEvo);
+void nvNucleusCancelSilent(NVDevEvoPtr dev);
+NvBool nvNucleusSilentC6(NVDispEvoPtr disp, NvU32 head, NvU16 line,
+                         NVEvoUpdateState *update);
 
 NvBool nvFreeDevEvo(NVDevEvoPtr pDevEvo);
 NVDevEvoPtr nvAllocDevEvo(const struct NvKmsAllocDeviceRequest *pRequest,

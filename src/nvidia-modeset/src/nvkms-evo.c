@@ -5641,6 +5641,7 @@ void nvFreeCoreChannelEvo(NVDevEvoPtr pDevEvo)
     NvU32 head;
 
     /* Core teardown (including suspend) ends this clock epoch. */
+    nvNucleusCancelSilent(pDevEvo);
     nvNucleusCancelProbe(pDevEvo);
     nvStopGpuCpuTimeDiffRefreshTimer(pDevEvo);
     if (pDevEvo->rasterClock.anchor.gpu) {
@@ -9356,7 +9357,7 @@ void nvNucleusStartProbe(NVDispEvoPtr disp, NvU32 head)
     struct NucleusProbe *probe;
     NvU32 gpu, kind;
 
-    if (dev->nucleusProbe || dev->numSubDevices != 1 || !connector ||
+    if (dev->silentTimer || dev->nucleusProbe || dev->numSubDevices != 1 || !connector ||
         !dev->core || dev->hal->QueryCRC32 != nvEvoQueryHeadCRC32_C3) {
         return;
     }

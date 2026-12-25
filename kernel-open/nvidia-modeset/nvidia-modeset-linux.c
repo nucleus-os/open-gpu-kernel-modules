@@ -1964,11 +1964,18 @@ static void nvkms_read_config_file_locked(void)
 #include "nucleus-trace.h"
 #undef CREATE_TRACE_POINTS
 
-/* Root arms one experiment for the next traced checksum on this GPU.
+/* Root arms one experiment for a traced checksum or final raster unsubscribe.
  * Pack the GPU id above the low byte so selection is atomic on x86-64. */
 static unsigned long nucleus_probe;
 module_param(nucleus_probe, ulong, 0644);
 MODULE_PARM_DESC(nucleus_probe, "One-shot (GPU id << 8) | display probe number");
+
+int nvNucleusTakeSilent(unsigned int gpu)
+{
+    const unsigned long request = ((unsigned long)gpu << 8) | NUCLEUS_SILENT;
+    return READ_ONCE(nucleus_probe) == request && nvNucleusTraceEnabled() &&
+           cmpxchg(&nucleus_probe, request, 0UL) == request;
+}
 
 unsigned int nvNucleusTakeProbe(unsigned int gpu)
 {

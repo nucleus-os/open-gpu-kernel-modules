@@ -3584,11 +3584,12 @@ static void EvoSetAcqSemaphoreSurfaceAddressAndControlC6(
     nvDmaSetEvoMethodData(pChannel, semaphoreOffset | ctrlVal);
 }
 
-static void EvoSetupVBlankRgSemaphoreInterruptC6(
+static void ProgramVBlankSemaphoreC6(
     NVDispEvoPtr pDispEvo,
     NvU32 head,
     NvU16 rasterLine,
     NVSurfaceDescriptor *pSurfaceDesc,
+    NvBool awaken,
     NVEvoUpdateState *pUpdateState)
 {
     NVDevEvoRec *pDevEvo = pDispEvo->pDevEvo;
@@ -3611,10 +3612,32 @@ static void EvoSetupVBlankRgSemaphoreInterruptC6(
         nvDmaSetEvoMethodData(pChannel,
                 DRF_NUM(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _OFFSET, 0) |
                 DRF_DEF(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _PAYLOAD_SIZE, _PAYLOAD_32BIT) |
-                DRF_DEF(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _REL_MODE, _WRITE_AWAKEN) |
+                (awaken ?
+                 DRF_DEF(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _REL_MODE, _WRITE_AWAKEN) :
+                 DRF_DEF(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _REL_MODE, _WRITE)) |
                 DRF_DEF(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _RUN_MODE, _CONTINUOUS) |
                 DRF_NUM(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _RASTER_LINE, rasterLine));
     }
+}
+
+static void EvoSetupVBlankRgSemaphoreInterruptC6(
+    NVDispEvoPtr disp, NvU32 head, NvU16 line, NVSurfaceDescriptor *surface,
+    NVEvoUpdateState *update)
+{
+    ProgramVBlankSemaphoreC6(disp, head, line, surface, TRUE, update);
+}
+
+NvBool nvNucleusSilentC6(NVDispEvoPtr disp, NvU32 head, NvU16 line,
+                         NVEvoUpdateState *update)
+{
+    NVDevEvoPtr dev = disp->pDevEvo;
+    NVSurfaceDescriptor *surface = &dev->rgSemaDma[head].dma.surfaceDesc;
+    if (dev->hal->SetupVBlankRgSemaphoreInterrupt != EvoSetupVBlankRgSemaphoreInterruptC6 ||
+        !surface->ctxDmaHandle) {
+        return FALSE;
+    }
+    ProgramVBlankSemaphoreC6(disp, head, line, surface, FALSE, update);
+    return TRUE;
 }
 
 static void EvoSetCoreFidC6(

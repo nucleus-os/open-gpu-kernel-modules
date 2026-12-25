@@ -3195,6 +3195,82 @@ static void DisableVBlankRgSemaphoreInterrupt(NVDispEvoPtr pDispEvo,
     TraceHeadClients(pDispEvo, apiHead, NUCLEUS_RG_PROGRAM);
 }
 
+/* Only the console experiment can replace the normal last-client disable.
+ * Keep configured set until the regular disable path clears the DMA binding.
+ * All accesses, including timer cancellation, run under the NVKMS lock. */
+static void SilentSample(NVDevEvoPtr dev, int result)
+{
+    struct nucleus_observation obs = {
+        .phase = NUCLEUS_SILENT_SAMPLE, .gpu = dev->pSubDevices[0]->gpuId,
+        .head = dev->silentApiHead, .slot = dev->silentHwHead, .result = result
+    };
+    nvNucleusTrace(&obs, dev->rgSemaDma[dev->silentHwHead].dma.cpuAddress);
+}
+
+static void EndSilent(NVDevEvoPtr dev, NvBool completed)
+{
+    if (!dev->silentTimer) {
+        return;
+    }
+    nvkms_free_timer(dev->silentTimer);
+    dev->silentTimer = NULL;
+    /* Read before issuing any UPDATE that could refresh the semaphore. */
+    SilentSample(dev, completed ? 2 : -1);
+    DisableVBlankRgSemaphoreInterrupt(dev->pDispEvo[0], dev->silentApiHead, NULL);
+}
+
+void nvNucleusCancelSilent(NVDevEvoPtr dev)
+{
+    EndSilent(dev, FALSE);
+}
+
+static void SilentTimeout(void *data, NvU32 unused)
+{
+    EndSilent(data, TRUE);
+}
+
+static NvBool StartSilent(NVDispEvoPtr disp, NvU32 apiHead)
+{
+    NVDevEvoPtr dev = disp->pDevEvo;
+    NVDispApiHeadStateEvoRec *state = &disp->apiHeadState[apiHead];
+    const NvU32 head = nvGetPrimaryHwHead(disp, apiHead);
+    NVEvoUpdateState update = { };
+    NvU32 i;
+
+    if (!state->rgSemaInfo.configured || dev->numSubDevices != 1 ||
+        dev->pDispEvo[0] != disp || !dev->core || dev->silentTimer ||
+        dev->nucleusProbe || head == NV_INVALID_HEAD || !nvApiHeadIsActive(disp, apiHead) ||
+        !dev->rgSemaDma[head].dma.cpuAddress ||
+        !nvNucleusTakeSilent(dev->pSubDevices[0]->gpuId)) {
+        return FALSE;
+    }
+    for (i = 0; i < dev->numApiHeads; i++) {
+        if (!VblankCallbackListsAreEmpty(&disp->vblankApiHeadState[i]) ||
+            disp->apiHeadState[i].rmVBlankCallbackHandle ||
+            !nvListIsEmpty(&disp->rgInterruptCallbackList[i]) ||
+            (i != apiHead && nvApiHeadIsActive(disp, i))) {
+            return FALSE;
+        }
+    }
+
+    /* Reserve cleanup before changing the existing slot. No callback,
+     * polling or additional vblank reference during the observation. */
+    dev->silentTimer = nvkms_alloc_timer(SilentTimeout, dev, 0, 9000000);
+    if (!dev->silentTimer) {
+        return FALSE;
+    }
+    dev->silentApiHead = apiHead;
+    dev->silentHwHead = head;
+    if (!nvNucleusSilentC6(disp, head, state->rgSemaInfo.triggerLine, &update)) {
+        nvkms_free_timer(dev->silentTimer);
+        dev->silentTimer = NULL;
+        return FALSE;
+    }
+    SilentSample(dev, 1);
+    nvEvoUpdateAndKickOff(disp, TRUE, &update, TRUE);
+    return TRUE;
+}
+
 static void DisableVBlankRgSemaphoreInterruptsForModeset(const NVDevEvoRec *pDevEvo)
 {
     NvU32 dispIndex;
@@ -4387,6 +4463,7 @@ NvBool nvSetDispModeEvo(NVDevEvoPtr pDevEvo,
 
     /* From this point, we should not fail. */
 
+    nvNucleusCancelSilent(pDevEvo);
     nvNucleusCancelProbe(pDevEvo);
 
     /*
@@ -4544,6 +4621,7 @@ nvApiHeadRegisterVBlankCallback(NVDispEvoPtr pDispEvo,
         return NULL;
     }
 
+    nvNucleusCancelSilent(pDispEvo->pDevEvo);
     pVBlankCallback->pCallback = pCallback;
     pVBlankCallback->pUserData = pUserData;
     pVBlankCallback->apiHead = apiHead;
@@ -4626,6 +4704,7 @@ nvApiHeadRegisterRgInterruptCallback(NVDispEvoPtr pDispEvo,
         return NULL;
     }
 
+    nvNucleusCancelSilent(pDevEvo);
     pRgIntrCallback->pCallback = pCallback;
     pRgIntrCallback->apiHead = apiHead;
     pRgIntrCallback->param = param;
@@ -4672,7 +4751,9 @@ void nvApiHeadUnregisterRgInterruptCallback(NVDispEvoPtr pDispEvo,
         NvU32 i;
         NvBool isLastCallback = TRUE;
 
-        DisableVBlankRgSemaphoreInterrupt(pDispEvo, apiHead, NULL);
+        if (!StartSilent(pDispEvo, apiHead)) {
+            DisableVBlankRgSemaphoreInterrupt(pDispEvo, apiHead, NULL);
+        }
 
         /*
          * Check if there are any remaining callbacks on other heads.

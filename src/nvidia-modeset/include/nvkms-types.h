@@ -1331,6 +1331,9 @@ typedef struct _NVEvoDevRec {
 
     struct NucleusClock rasterClock;
     struct NucleusProbe *nucleusProbe; /* serialized by the NVKMS lock */
+    nvkms_timer_handle_t *silentTimer;
+    NvU32 silentApiHead;
+    NvU32 silentHwHead;
 
     /* One-shot timer for the next raster clock observation. */
     nvkms_timer_handle_t *gpuCpuTimeDiffRefreshTimer;

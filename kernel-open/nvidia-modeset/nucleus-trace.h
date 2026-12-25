@@ -124,9 +124,18 @@ TRACE_EVENT(nucleus_display,
         __entry->low1 = words[4];
         __entry->high1 = words[5];
     ),
-    TP_printk("phase=%u gpu=%u head=%u layer=%u slot=%u fb=%u result=%d",
+    TP_printk("phase=%u gpu=%u head=%u layer=%u slot=%u fb=%u result=%d "
+              "mono=%llu raw=%llu timer=%llu frame=%u before=%llu after=%llu "
+              "prev=%llu offered=%llu stored=%llu first=%u hz=%llu ht=%u vt=%u "
+              "a=%u b=%u c=%u lo=%u hi=%u lo2=%u hi2=%u",
               __entry->phase, __entry->gpu, __entry->head, __entry->layer,
-              __entry->slot, __entry->fb, __entry->result)
+              __entry->slot, __entry->fb, __entry->result,
+              __entry->mono_ns, __entry->sample_raw_ns, __entry->raster_timer,
+              __entry->drm_frame_ns, __entry->drm_before, __entry->drm_after,
+              __entry->drm_previous_ns, __entry->drm_offered_ns,
+              __entry->drm_stored_ns, __entry->drm_first, __entry->pixel_hz,
+              __entry->htotal, __entry->vtotal, __entry->value_a, __entry->value_b,
+              __entry->value_c, __entry->low0, __entry->high0, __entry->low1, __entry->high1)
 );
 #endif
 
