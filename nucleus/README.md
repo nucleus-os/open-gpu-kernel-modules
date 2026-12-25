@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The eleven local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twelve local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -24,12 +24,39 @@ no upstream submission recorded.
 | ee0b293 | Publish the latest protection level atomically and keep encoder lookup independent of the worker's modeset wait. |
 | 25f85ad | Fit per-device PTIMER rate, bound projection age and report rejected conversions. |
 | 0664c97 | Trace DRM timing inputs and the outcome of each vblank callback. |
+| 80aa35e | Initialize DRM timing constants and trace calibration decisions and resets. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the eleven commits in table order. Compare
-the resulting tree with `git diff --exit-code 0664c97 HEAD -- kernel-open src`.
+start at the base and cherry-pick the twelve commits in table order. Compare
+the resulting tree with `git diff --exit-code 80aa35e HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Candidate ten qualification
+
+The atomic commit computes DRM timing constants from the adjusted mode
+after state swap and before applying the new configuration. Check phase 12
+against phase 11 raster totals and pixel clock on each fixed progressive
+mode. Compare count deltas across idle, repeated timers and handoffs with
+candidate nine. Separate software fallback, accepted hardware time and
+unchanged stored time. A duration estimate cannot prove retrace identity.
+
+Phase 13 reports per-device calibration decisions even without a mapped
+primary slot. Decode `cal_reason` using `enum NucleusCalibration`. For RM
+queries, `result` is the RM status, the four calibration fields hold the
+attempted sample and the spans describe the resulting fit. Teardown
+clears a live anchor. A discontinuity records the previous anchor and
+offending raster timer. Follow acquisition through the first phase 11
+tracking projection. A successful fit alone does not guarantee one.
+
+Keep the baseline free of counter queries. NVKMS increments
+`vblankCount` on callback dispatch in `nvkms-modeset.c`. RM's
+`dispcmnCtrlCmdSystemGetVblankCounter_IMPL` in
+`disp_common_kern_ctrl_minimal.c` can register a persistent callback
+and renew its timeout, even when reading the GSP shared count. Its
+contract leaves the value undefined while vblank is inactive. Qualify
+any passive source across interrupt disable, wrap and reset before
+exposing a DRM counter hook.
 
 ## DRM vblank accounting probe
 
