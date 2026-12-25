@@ -220,17 +220,6 @@ unsigned long nv_drm_timer_now(void)
     return jiffies;
 }
 
-/* Return milliseconds since boot. Linux jiffies starts at INITIAL_JIFFIES
- * (not 0); FreeBSD doesn't define it and starts at 0. */
-NvU64 nv_drm_get_time_since_boot_ms(void)
-{
-#ifdef INITIAL_JIFFIES
-    return (NvU64)(jiffies - INITIAL_JIFFIES) * 1000 / HZ;
-#else
-    return (NvU64)jiffies * 1000 / HZ;
-#endif
-}
-
 unsigned long nv_drm_timeout_from_ms(NvU64 relative_timeout_ms)
 {
     return jiffies + msecs_to_jiffies(relative_timeout_ms);

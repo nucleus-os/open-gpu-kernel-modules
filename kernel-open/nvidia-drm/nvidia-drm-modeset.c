@@ -36,6 +36,7 @@
 #endif
 
 #include <drm/drm_vblank.h>
+#include <linux/timekeeping.h>
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_crtc.h>
@@ -665,7 +666,8 @@ static void nv_drm_crtc_send_vblank_event(struct drm_crtc *crtc,
      * Vblank callback registration is deferred to a workqueue to avoid
      * deadlock calling NvKms with DRM locks held. If flip completion arrives
      * before the first vblank interrupt fires, vblank->time is stale.
-     * Use jiffies-based timestamp as fallback until vblank_intr_fired is set.
+     * Report software completion on the DRM clock. Never publish that
+     * estimate through get_vblank_timestamp or borrow a stale count.
      */
     if (nv_drm_vblank_module_param) {
         unsigned long flags;
@@ -673,25 +675,17 @@ static void nv_drm_crtc_send_vblank_event(struct drm_crtc *crtc,
         spin_lock_irqsave(&dev->vblank_time_lock, flags);
 
         if (!nv_crtc->vblank_intr_fired) {
-            /*
-             * Mimic what drm_crtc_send_vblank_event() does with current time,
-             * We call this function only for flip events, so no need to handle
-             * DRM_EVENT_CRTC_SEQUENCE here.
-             *
-             */
-            NvU64 msec = nv_drm_get_time_since_boot_ms();
+            struct timespec64 now;
 
+            ktime_get_ts64(&now);
             e->pipe = drm_crtc_index(crtc);
-            e->event.vbl.sequence = drm_crtc_vblank_count(crtc);
-            e->event.vbl.tv_sec = msec / 1000;
-            e->event.vbl.tv_usec = (msec % 1000) * 1000;
+            e->event.vbl.sequence = 0;
+            e->event.vbl.tv_sec = now.tv_sec;
+            e->event.vbl.tv_usec = now.tv_nsec / NSEC_PER_USEC;
 
             /* Callers already hold event_lock */
             drm_send_event_locked(dev, &e->base);
 
-#if defined(NV_DRM_CRTC_FUNCS_HAS_GET_VBLANK_TIMESTAMP)
-            nv_crtc->last_vblank_time = msec * NSEC_PER_MSEC;
-#endif
             spin_unlock_irqrestore(&dev->vblank_time_lock, flags);
             return;
         }
