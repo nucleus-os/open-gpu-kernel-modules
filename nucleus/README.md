@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The seven local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The eight local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -20,10 +20,11 @@ no upstream submission recorded.
 | 2a0044f | Enable DRM vblank notifications by default in the Nucleus module. |
 | 0ae01e9 | Trace atomic calls, layer submissions and raw NVKMS notifier observations. |
 | 1a2c474 | Inspect primary slots on existing raster callbacks and the peer before replacement. |
+| f2b3f0b | Move the existing vblank semaphore to line one where blanking allows and record calibration. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the seven commits in table order. Compare
-the resulting tree with `git diff --exit-code 1a2c474 HEAD -- kernel-open src`.
+start at the base and cherry-pick the eight commits in table order. Compare
+the resulting tree with `git diff --exit-code f2b3f0b HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
 
@@ -138,6 +139,15 @@ the GPU semaphore value in `raster_timer` and its first-active-line
 conversion in `active_raw_ns` before DRM's raw-to-monotonic correction.
 The two slot reads are sequential. Neither records the write instant.
 Check for missing or repeated raster values and incomplete pairs.
+
+The experimental trigger changes interrupt timing on every head using this
+semaphore even when tracing is off. Line zero applies when blanking ends
+there. The driver still rounds down each line period before multiplying by
+the remaining line count. Check the traced timings and offset against the
+mode. Compare the GPU trigger converted with the recorded RM sample to
+`sample_raw_ns` after the notifier read. The two raw readings around the
+calibration request bound request duration only. They cannot bound drift
+since calibration or establish optical scanout.
 No reader requests a vblank reference or changes the notifier state.
 
 Compare each slot against its own pre-submit observation. A stable

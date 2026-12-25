@@ -22,8 +22,12 @@ jobs:
           git merge-base --is-ancestor "$base" HEAD
           git diff --exit-code "$base" HEAD -- kernel-open src ':!kernel-open/nvidia-drm' \
             ':!kernel-open/nvidia-modeset' ':!kernel-open/common/inc/nucleus-display.h' ':!src/nvidia-modeset/kapi' \
-            ':!src/nvidia-modeset/src/nvkms-rm.c'
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^4a66451b440add9f1ca3de9cf0569f41d8bec0cb '
+            ':!src/nvidia-modeset/src/nvkms-rm.c' ':!src/nvidia-modeset/src/nvkms-evo.c' \
+            ':!src/nvidia-modeset/src/nvkms-modeset.c' ':!src/nvidia-modeset/include/nvkms-types.h' \
+            ':!src/nvidia-modeset/include/nucleus-raster.h'
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^95c803c69508b5e0995dee95ff7e80e2599f2ba7 '
+          cc -std=c11 -Wall -Wextra -Werror nucleus/raster-test.c -o "$RUNNER_TEMP/raster-test"
+          "$RUNNER_TEMP/raster-test"
           cc -std=c11 -Wall -Wextra -Werror nucleus/plane-lut-test.c -o "$RUNNER_TEMP/plane-lut-test"
           "$RUNNER_TEMP/plane-lut-test"
       - name: Acquire Ubuntu 26.10 generic headers and tools
