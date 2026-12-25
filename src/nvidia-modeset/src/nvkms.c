@@ -22,6 +22,7 @@
  */
 
 #include "nvkms.h"
+#include "../../../kernel-open/common/inc/nucleus-display.h"
 #include "nvkms-private.h"
 #include "nvkms-api.h"
 
@@ -6977,6 +6978,12 @@ void nvKmsServiceNonStallInterrupt(void *dataPtr, NvU32 dataU32)
     NVDevEvoPtr pDevEvo = dataPtr;
     struct NvKmsPerOpen *pOpen;
 
+    if (nvNucleusTraceEnabled()) {
+        struct nucleus_observation obs = {
+            .phase = NUCLEUS_WORK_SOURCE, .layer = NUCLEUS_WORK_NONSTALL
+        };
+        nvNucleusTrace(&obs, NULL);
+    }
     nvListForEachEntry(pOpen, &perOpenIoctlList, perOpenIoctlListEntry) {
 
         struct NvKmsPerOpenDev *pOpenDev = DevEvoToOpenDev(pOpen, pDevEvo);

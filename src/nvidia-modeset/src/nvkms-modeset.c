@@ -78,6 +78,7 @@
 
 #include "nvkms-evo.h"
 #include "nucleus-raster.h"
+#include "../../../kernel-open/common/inc/nucleus-display.h"
 #include "nvkms-types.h"
 #include "nvkms-dpy.h"
 #include "nvkms-rm.h"
@@ -2006,6 +2007,28 @@ static NvBool VblankCallbackListsAreEmpty(
             nvListIsEmpty(&pVblankApiHeadState->vblankCallbackList[1]));
 }
 
+/* Sample only under the existing NVKMS serialization. Never acquire a
+ * reference to keep either interrupt source running for observation. */
+static void TraceHeadClients(NVDispEvoPtr disp, NvU32 apiHead, NvU32 phase)
+{
+    if (nvNucleusTraceEnabled()) {
+        NVDispApiHeadStateEvoRec *state = &disp->apiHeadState[apiHead];
+        NVDispVblankApiHeadState *vb = &disp->vblankApiHeadState[apiHead];
+        struct nucleus_observation obs = {
+            .phase = phase,
+            .gpu = disp->pDevEvo->pSubDevices[disp->displayOwner]->gpuId,
+            .head = apiHead, .slot = nvGetPrimaryHwHead(disp, apiHead),
+            .layer = phase == NUCLEUS_WORK_SOURCE ? NUCLEUS_WORK_VBLANK : 0,
+            .value_a = nvListCount(&vb->vblankCallbackList[0]),
+            .value_b = nvListCount(&vb->vblankCallbackList[1]),
+            .value_c = nvListCount(&disp->rgInterruptCallbackList[apiHead]),
+            .result = (state->rmVBlankCallbackHandle != 0) |
+                      (state->rgSemaInfo.configured ? 2 : 0)
+        };
+        nvNucleusTrace(&obs, NULL);
+    }
+}
+
 static void VBlankCallbackDeferredWork(void *dataPtr, NvU32 data32)
 {
     NVDispVblankApiHeadState *pVblankApiHeadState = NULL;
@@ -2014,6 +2037,7 @@ static void VBlankCallbackDeferredWork(void *dataPtr, NvU32 data32)
     NVDispEvoPtr pDispEvo = dataPtr;
     NvU32 apiHead = data32;
 
+    TraceHeadClients(pDispEvo, apiHead, NUCLEUS_WORK_SOURCE);
     if (!nvApiHeadIsActive(pDispEvo, apiHead)) {
         return;
     }
@@ -2067,6 +2091,7 @@ static void DisableVBlankCallbacks(const NVDevEvoRec *pDevEvo)
                 nvRmRemoveVBlankCallback(pDispEvo,
                                          pApiHeadState->rmVBlankCallbackHandle);
                 pApiHeadState->rmVBlankCallbackHandle = 0;
+                TraceHeadClients(pDispEvo, apiHead, NUCLEUS_VBLANK_CLIENTS);
             }
         }
     }
@@ -2105,6 +2130,7 @@ static void EnableVBlankCallbacks(const NVDevEvoRec *pDevEvo)
             pApiHeadState->rmVBlankCallbackHandle =
                 nvRmAddVBlankCallback(pDispEvo, hwHead,
                                       VBlankCallback, (void *)(NvUPtr)apiHead);
+            TraceHeadClients(pDispEvo, apiHead, NUCLEUS_VBLANK_CLIENTS);
         }
     }
 }
@@ -3109,6 +3135,7 @@ static void SetupVBlankRgSemaphoreForApiHead(
                                                   pSurfaceDesc,
                                                   pUpdateState);
     pApiHeadState->rgSemaInfo.configured = TRUE;
+    TraceHeadClients(pDispEvo, apiHead, NUCLEUS_RG_PROGRAM);
 }
 
 static void DisableVBlankRgSemaphoreInterrupt(NVDispEvoPtr pDispEvo,
@@ -3132,6 +3159,7 @@ static void DisableVBlankRgSemaphoreInterrupt(NVDispEvoPtr pDispEvo,
      */
     if (head == NV_INVALID_HEAD) {
         pApiHeadState->rgSemaInfo.configured = FALSE;
+        TraceHeadClients(pDispEvo, apiHead, NUCLEUS_RG_PROGRAM);
         return;
     }
 
@@ -3164,6 +3192,7 @@ static void DisableVBlankRgSemaphoreInterrupt(NVDispEvoPtr pDispEvo,
     }
 
     pApiHeadState->rgSemaInfo.configured = FALSE;
+    TraceHeadClients(pDispEvo, apiHead, NUCLEUS_RG_PROGRAM);
 }
 
 static void DisableVBlankRgSemaphoreInterruptsForModeset(const NVDevEvoRec *pDevEvo)
@@ -4531,6 +4560,7 @@ nvApiHeadRegisterVBlankCallback(NVDispEvoPtr pDispEvo,
                                   (void *)(NvUPtr)apiHead);
     }
 
+    TraceHeadClients(pDispEvo, apiHead, NUCLEUS_VBLANK_CLIENTS);
     return pVBlankCallback;
 }
 
@@ -4564,6 +4594,7 @@ void nvApiHeadUnregisterVBlankCallback(NVDispEvoPtr pDispEvo,
                                  pApiHeadState->rmVBlankCallbackHandle);
         pApiHeadState->rmVBlankCallbackHandle = 0;
     }
+    TraceHeadClients(pDispEvo, apiHead, NUCLEUS_VBLANK_CLIENTS);
 }
 
 NVRgInterruptCallbackRec*
@@ -4602,6 +4633,7 @@ nvApiHeadRegisterRgInterruptCallback(NVDispEvoPtr pDispEvo,
 
     nvListAppend(&pRgIntrCallback->rgInterruptCallbackListEntry,
                  &pDispEvo->rgInterruptCallbackList[apiHead]);
+    TraceHeadClients(pDispEvo, apiHead, NUCLEUS_RG_CLIENTS);
 
     /*
      * If head is valid, setup hardware immediately.
@@ -4630,6 +4662,7 @@ void nvApiHeadUnregisterRgInterruptCallback(NVDispEvoPtr pDispEvo,
 
     nvListDel(&pCallback->rgInterruptCallbackListEntry);
     nvFree(pCallback);
+    TraceHeadClients(pDispEvo, apiHead, NUCLEUS_RG_CLIENTS);
 
     /*
      * If this was the last callback for this apiHead, disable the RG semaphore

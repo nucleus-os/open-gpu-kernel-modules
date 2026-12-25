@@ -5142,6 +5142,15 @@ typedef struct _NVRmRgLine1CallbackRec {
 static void RGLine1ServiceInterrupt(void *dataPtr, NvU32 dataU32)
 {
      NVRmRgLine1CallbackRec *pRmCallback = (NVRmRgLine1CallbackRec*)dataPtr;
+     if (nvNucleusTraceEnabled()) {
+         NVDispEvoPtr disp = pRmCallback->pDispEvo;
+         struct nucleus_observation obs = {
+             .phase = NUCLEUS_WORK_SOURCE, .layer = NUCLEUS_WORK_LINE,
+             .gpu = disp->pDevEvo->pSubDevices[disp->displayOwner]->gpuId,
+             .slot = pRmCallback->head
+         };
+         nvNucleusTrace(&obs, NULL);
+     }
      pRmCallback->base.pCallbackProc(pRmCallback->pDispEvo, pRmCallback->head,
                                      &pRmCallback->base);
 }
@@ -5449,6 +5458,16 @@ static void RgVBlankDeferredWork(void *dataPtr, NvU32 dataU32)
     NvU64 vblankTimestamp;
     NVRgInterruptCallbackRec *pCallbackRec;
 
+    /* Count even notifications discarded before timestamp extraction. */
+    if (nvNucleusTraceEnabled()) {
+        struct nucleus_observation obs = {
+            .phase = NUCLEUS_WORK_SOURCE, .layer = NUCLEUS_WORK_RG,
+            .gpu = pDispEvo->pDevEvo->pSubDevices[pDispEvo->displayOwner]->gpuId,
+            .slot = notifiedHead, .value_a = notifiedRgSem,
+            .value_b = NVKMS_VBLANK_INTR_SEMAPHORE_INDEX
+        };
+        nvNucleusTrace(&obs, NULL);
+    }
     if (notifiedRgSem != NVKMS_VBLANK_INTR_SEMAPHORE_INDEX) {
         return;
     }

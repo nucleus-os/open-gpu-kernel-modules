@@ -4961,6 +4961,15 @@ CompletionNotifierEventDeferredWork(void *dataPtr, NvU32 dataU32)
 {
     NVDispFlipOccurredEventDataEvoRec *pEventData = dataPtr;
 
+    if (nvNucleusTraceEnabled()) {
+        NVDispEvoPtr disp = pEventData->pDispEvo;
+        struct nucleus_observation obs = {
+            .phase = NUCLEUS_WORK_SOURCE, .layer = NUCLEUS_WORK_FLIP,
+            .gpu = disp->pDevEvo->pSubDevices[disp->displayOwner]->gpuId,
+            .head = pEventData->apiHead, .value_a = pEventData->layer
+        };
+        nvNucleusTrace(&obs, NULL);
+    }
     nvSendFlipOccurredEventEvo(pEventData->pDispEvo, pEventData->apiHead,
                                pEventData->layer);
 }

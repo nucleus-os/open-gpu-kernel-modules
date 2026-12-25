@@ -52,6 +52,7 @@
 #include "conftest.h"
 #include "nv-procfs.h"
 #include "nv-kthread-q.h"
+#include "nucleus-display.h"
 #include "nv-time.h"
 #include "nv-timer.h"
 #include "nv-lock.h"
@@ -834,6 +835,20 @@ void nvkms_log(const int level, const char *gpuPrefix, const char *msg)
            levelString, NVKMS_LOG_PREFIX, levelPrefix, gpuPrefix, msg);
 }
 
+/* Record queue attempts before waking the worker. Kernel event queue
+ * changes can coalesce. Only timer items have a one-to-one cookie. */
+static void nucleus_work(unsigned int phase, unsigned int kind,
+                         unsigned int cookie, int cancelled)
+{
+    if (nvNucleusTraceEnabled()) {
+        struct nucleus_observation obs = {
+            .phase = phase, .value_a = kind, .value_b = cookie,
+            .value_c = !!in_interrupt(), .result = cancelled
+        };
+        nvNucleusTrace(&obs, NULL);
+    }
+}
+
 void
 nvkms_event_queue_changed(nvkms_per_open_handle_t *pOpenKernel,
                           NvBool eventsAvailable)
@@ -853,6 +868,7 @@ nvkms_event_queue_changed(nvkms_per_open_handle_t *pOpenKernel,
             break;
         case NVKMS_CLIENT_KERNEL_SPACE:
             if (eventsAvailable) {
+                nucleus_work(NUCLEUS_WORK_QUEUE, 0, 0, 0);
                 nv_kthread_q_schedule_q_item(
                     &nvkms_kthread_q,
                     &popen->u.kernel.events.nv_kthread_q_item);
@@ -1029,6 +1045,7 @@ struct nvkms_timer_t {
     nvkms_timer_proc_t *proc;
     void *dataPtr;
     NvU32 dataU32;
+    unsigned int nucleus_cookie;
     struct list_head timers_list;
 };
 
@@ -1083,6 +1100,8 @@ static void nvkms_kthread_q_callback(void *arg)
         dataPtr = timer->dataPtr;
     }
 
+    nucleus_work(NUCLEUS_WORK_RUN, 1 + timer->isRefPtr + 2 * timer->kernel_timer_created,
+                 timer->nucleus_cookie, timer->cancel);
     if (!timer->cancel) {
         timer->proc(dataPtr, timer->dataU32);
         timer->complete = NV_TRUE;
@@ -1111,10 +1130,22 @@ static void nvkms_queue_work(nv_kthread_q_t *q, nv_kthread_q_item_t *q_item)
     WARN_ON(!ret);
 }
 
+static void nucleus_queue_timer(struct nvkms_timer_t *timer)
+{
+    static atomic_t next_cookie = ATOMIC_INIT(0);
+
+    if (nvNucleusTraceEnabled()) {
+        timer->nucleus_cookie = atomic_inc_return(&next_cookie);
+        nucleus_work(NUCLEUS_WORK_QUEUE, 1 + timer->isRefPtr + 2 * timer->kernel_timer_created,
+                     timer->nucleus_cookie, 0);
+    }
+    nvkms_queue_work(&nvkms_kthread_q, &timer->nv_kthread_q_item);
+}
+
 static void _nvkms_timer_callback_internal(struct nvkms_timer_t *nvkms_timer)
 {
     /* In softirq context, so schedule nvkms_kthread_q_callback(). */
-    nvkms_queue_work(&nvkms_kthread_q, &nvkms_timer->nv_kthread_q_item);
+    nucleus_queue_timer(nvkms_timer);
 }
 
 /*
@@ -1161,7 +1192,7 @@ nvkms_init_timer(struct nvkms_timer_t *timer, nvkms_timer_proc_t *proc,
 
     if (usec == 0) {
         timer->kernel_timer_created = NV_FALSE;
-        nvkms_queue_work(&nvkms_kthread_q, &timer->nv_kthread_q_item);
+        nucleus_queue_timer(timer);
     } else {
         timer_setup(&timer->kernel_timer, nvkms_timer_callback_typed_data, 0);
 
@@ -1437,6 +1468,7 @@ static void nvkms_kapi_event_kthread_q_callback(void *arg)
 {
     struct NvKmsKapiDevice *device = arg;
 
+    nucleus_work(NUCLEUS_WORK_RUN, 0, 0, 0);
     nvKmsKapiHandleEventQueueChange(device);
 }
 
