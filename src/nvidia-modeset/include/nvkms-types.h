@@ -3451,6 +3451,9 @@ static inline void nvAssignHwHeadsMaskApiHeadState(
 
 typedef struct _NVVblankSemControlHeadEntryRec {
     NVListRec                                listEntry;
+    NvU32                                    nucleusControlId;
+    NvU32                                    nucleusOpenerPid;
+    NvU32                                    nucleusClientType;
     NvU32                                    previousRequestCounter;
     NvU64                                    previousVblankCount;
     struct NvKmsVblankSemControlDataOneHead *pDataOneHead;

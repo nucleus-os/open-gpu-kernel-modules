@@ -4700,6 +4700,30 @@ static NvBool EnableVblankSemControl(
         return FALSE;
     }
 
+    /* NVKMS serializes ioctl and callback dispatch. Tag only published
+     * controls, including those opened before a later trace starts. */
+    {
+        static NvU32 serial;
+        NvU32 i;
+        if (++serial == 0) {
+            ++serial;
+        }
+        for (i = 0; i < ARRAY_LEN(pVblankSemControl->headEntry); i++) {
+            NVVblankSemControlHeadEntry *entry = &pVblankSemControl->headEntry[i];
+            entry->nucleusControlId = serial;
+            entry->nucleusOpenerPid = pOpen->pid;
+            entry->nucleusClientType = pOpen->clientType;
+        }
+        if (nvNucleusTraceEnabled()) {
+            struct nucleus_observation obs = {
+                .phase = NUCLEUS_SEM_CONTROL, .result = NUCLEUS_SEM_REGISTER,
+                .gpu = pDevEvo->pSubDevices[pDispEvo->displayOwner]->gpuId,
+                .head = NV_INVALID_HEAD, .slot = NV_INVALID_HEAD,
+                .value_a = serial, .value_b = pOpen->pid, .value_c = pOpen->clientType
+            };
+            nvNucleusTrace(&obs, NULL);
+        }
+    }
     pParams->reply.vblankSemControlHandle = vblankSemControlHandle;
 
     return TRUE;

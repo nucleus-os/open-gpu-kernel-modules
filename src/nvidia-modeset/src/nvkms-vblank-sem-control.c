@@ -26,6 +26,25 @@
 #include "nvkms-surface.h"
 #include "nvkms-modeset.h"
 #include "nvkms-vblank-sem-control.h"
+#include "../../../kernel-open/common/inc/nucleus-display.h"
+
+/* Report only the branch taken. Never reread client memory or expose
+ * semaphore payloads. A zero serial denotes an unpublished control. */
+static void TraceSemControl(NVDispEvoPtr disp, NvU32 apiHead,
+                            const NVVblankSemControlHeadEntry *entry,
+                            enum nucleus_sem_action action)
+{
+    if (nvNucleusTraceEnabled() && entry->nucleusControlId) {
+        struct nucleus_observation obs = {
+            .phase = NUCLEUS_SEM_CONTROL, .result = action,
+            .gpu = disp->pDevEvo->pSubDevices[disp->displayOwner]->gpuId,
+            .head = apiHead, .slot = nvGetPrimaryHwHead(disp, apiHead),
+            .value_a = entry->nucleusControlId, .value_b = entry->nucleusOpenerPid,
+            .value_c = entry->nucleusClientType
+        };
+        nvNucleusTrace(&obs, NULL);
+    }
+}
 
 
 static void
@@ -93,6 +112,7 @@ static void VblankSemControlCallback(
          */
         if (requestCounter == pEntry->previousRequestCounter) {
             pData->vblankCount = vblankCount;
+            TraceSemControl(pDispEvo, pCallbackData->apiHead, pEntry, NUCLEUS_SEM_REFRESH);
             continue;
         }
 
@@ -105,11 +125,13 @@ static void VblankSemControlCallback(
          */
         if (swapInterval != 0) {
             if (vblankCount < (pEntry->previousVblankCount + swapInterval)) {
+                TraceSemControl(pDispEvo, pCallbackData->apiHead, pEntry, NUCLEUS_SEM_WAIT);
                 continue;
             }
         }
 
         VblankSemControlWrite(pEntry, vblankCount, FALSE /* bAccel */);
+        TraceSemControl(pDispEvo, pCallbackData->apiHead, pEntry, NUCLEUS_SEM_RELEASE);
     }
 }
 
@@ -165,6 +187,7 @@ static void DisableVblankSemControlOneHead(
     //
     VblankSemControlWrite(
         pEntry, pVblankApiHeadState->vblankCount, TRUE /* bAccel */);
+    TraceSemControl(pDispEvo, apiHead, pEntry, NUCLEUS_SEM_REMOVE);
 
     nvListDel(&pEntry->listEntry);
 
@@ -317,6 +340,7 @@ void nvEvoAccelVblankSemControls(
                 pEntry,
                 pVblankApiHeadState->vblankCount,
                 TRUE /* bAccel */);
+            TraceSemControl(pDispEvo, apiHead, pEntry, NUCLEUS_SEM_ACCELERATE);
         }
     }
 }
