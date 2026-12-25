@@ -24,8 +24,10 @@ jobs:
             ':!kernel-open/nvidia-modeset' ':!kernel-open/common/inc/nucleus-display.h' ':!src/nvidia-modeset/kapi' \
             ':!src/nvidia-modeset/src/nvkms-rm.c' ':!src/nvidia-modeset/src/nvkms-evo.c' \
             ':!src/nvidia-modeset/src/nvkms-modeset.c' ':!src/nvidia-modeset/include/nvkms-types.h' \
-            ':!src/nvidia-modeset/include/nucleus-raster.h'
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^68322488833b0e0d765b07e1be31c140a219d94c '
+            ':!src/nvidia-modeset/include/nucleus-raster.h' ':!src/nvidia-modeset/include/nucleus-clock.h'
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^cb518302747dc6451b5fa813b2e818c3a35c8ecb '
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/clock-test.c -o "$RUNNER_TEMP/clock-test"
+          "$RUNNER_TEMP/clock-test"
           cc -std=c11 -Wall -Wextra -Werror nucleus/cp-test.c -o "$RUNNER_TEMP/cp-test"
           "$RUNNER_TEMP/cp-test"
           cc -std=c11 -Wall -Wextra -Werror nucleus/raster-test.c -o "$RUNNER_TEMP/raster-test"

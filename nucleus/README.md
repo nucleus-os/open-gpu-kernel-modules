@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The nine local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The ten local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -22,12 +22,44 @@ no upstream submission recorded.
 | 1a2c474 | Inspect primary slots on existing raster callbacks and the peer before replacement. |
 | f2b3f0b | Move the existing vblank semaphore to line one where blanking allows and record calibration. |
 | ee0b293 | Publish the latest protection level atomically and keep encoder lookup independent of the worker's modeset wait. |
+| 25f85ad | Fit per-device PTIMER rate, bound projection age and report rejected conversions. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the nine commits in table order. Compare
-the resulting tree with `git diff --exit-code ee0b293 HEAD -- kernel-open src`.
+start at the base and cherry-pick the ten commits in table order. Compare
+the resulting tree with `git diff --exit-code 25f85ad HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Raster clock qualification
+
+Each device anchors raw CPU time to the latest accepted RM pair. Fit the
+rate over at least two seconds. Closely spaced modesets update the anchor
+while retaining a separate baseline. The active refresh timer requests
+two seconds during acquisition and ten seconds while tracking. Releasing
+the core channel clears history, including on suspend. Timer regressions,
+inconsistent rates or more than 30 seconds since the baseline restart
+acquisition. Failed queries and windows wider than 100 µs clear the fit.
+
+These are experimental guards. The maximum skew is 500 ppm plus sample
+uncertainty. The projected error includes the current anchor radius,
+the two fit radii scaled by distance, 5 ppm of assumed residual drift
+and rounding. It excludes line timing and panel response. It cannot
+prove a bound on unobserved clock changes. Reject errors above 250 µs,
+anchors older than 12 seconds, triggers over 100 ms from the read and
+future triggers. A first active line after the read is legitimate.
+Only tracking supplies a hardware timestamp. All other states return
+zero for DRM software estimation. No new precision claim is exported.
+
+Build `nucleus/clock-test.c` with the CI flags. For offline replay pass
+`--replay` and stream six headerless decimal CSV columns in callback
+order, one slot per raster observation on one device. Supply
+`cal_before_ns,cal_cpu_raw_ns,cal_after_ns,cal_gpu_ns,raster_timer,sample_raw_ns`.
+Output is clock state, projected trigger, estimated error, GPU span
+and CPU span. Start a new process at every clock epoch. A trace can
+omit calibrations between callbacks. Compare live state and spans
+before attributing differences to arithmetic. On hardware verify
+cold start, repeated head registration, idle return, suspend and
+recovery. Count every software estimate separately from hardware time.
 
 ## Connector events during shutdown
 
