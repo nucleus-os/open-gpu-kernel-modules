@@ -21,8 +21,9 @@ jobs:
           base=f6913565e860631c94879f463d0f3e0a7e7da9e2
           git merge-base --is-ancestor "$base" HEAD
           git diff --exit-code "$base" HEAD -- kernel-open src ':!kernel-open/nvidia-drm' \
-            ':!kernel-open/nvidia-modeset' ':!kernel-open/common/inc/nucleus-display.h' ':!src/nvidia-modeset/kapi'
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^dd2d1783cbbe7fdc239dae46ee01f977e7078961 '
+            ':!kernel-open/nvidia-modeset' ':!kernel-open/common/inc/nucleus-display.h' ':!src/nvidia-modeset/kapi' \
+            ':!src/nvidia-modeset/src/nvkms-rm.c'
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^4a66451b440add9f1ca3de9cf0569f41d8bec0cb '
           cc -std=c11 -Wall -Wextra -Werror nucleus/plane-lut-test.c -o "$RUNNER_TEMP/plane-lut-test"
           "$RUNNER_TEMP/plane-lut-test"
       - name: Acquire Ubuntu 26.10 generic headers and tools
@@ -32,7 +33,7 @@ jobs:
           sudo debootstrap --variant=minbase --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
             --include=build-essential,linux-headers-generic,dkms,git,kmod,zstd,libelf-dev,python3,bc,ca-certificates \
             stonking "$RUNNER_TEMP/ubuntu" https://archive.ubuntu.com/ubuntu /usr/share/debootstrap/scripts/gutsy
-      - name: Build full stack and repeat the isolated DRM build offline
+      - name: Build full stack and repeat the isolated display build offline
         run: |
           root=$RUNNER_TEMP/ubuntu
           sudo mkdir "$root/repo"

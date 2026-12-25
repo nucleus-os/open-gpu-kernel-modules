@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The six local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The seven local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -19,10 +19,11 @@ no upstream submission recorded.
 | 089c289 | Rebuild plane input and tone-mapping tables from current properties on attachment. |
 | 2a0044f | Enable DRM vblank notifications by default in the Nucleus module. |
 | 0ae01e9 | Trace atomic calls, layer submissions and raw NVKMS notifier observations. |
+| 1a2c474 | Inspect primary slots on existing raster callbacks and the peer before replacement. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the six commits in table order. Compare
-the resulting tree with `git diff --exit-code 0ae01e9 HEAD -- kernel-open src`.
+start at the base and cherry-pick the seven commits in table order. Compare
+the resulting tree with `git diff --exit-code 1a2c474 HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
 
@@ -95,6 +96,9 @@ python3 -I nucleus/driver verify --kernel 7.3.0-15-generic --recovery 7.3.0-11-g
 ```
 
 Verify checks module selection, build ID, versions and vblank enablement.
+Keep the build ID check even when DRM source versions match. Changes to
+the shared observation layout can change the import CRC and both binaries
+without changing DRM's reported source version.
 Check CRTC capability and physical presentation separately. Use the stock
 comparison build of Nucleus for the reference run. Record mode, clock
 policy, load, timestamp residuals, zero sequences, counter continuity and
@@ -105,8 +109,9 @@ alone leaves those questions open.
 
 Enable the ftrace event `nucleus/nucleus_display` only for a capture.
 There are no notifier writes, waits or changes to presentation feedback
-in this probe. The KAPI device semaphore protects the observation mapping
-against teardown. Both slots are sampled before callback dispatch.
+in this probe. The device semaphore protects the KAPI observations.
+The raster reader uses a separate lock and skips ambiguous GPU mappings.
+Both paths revoke access before unmapping.
 
 Group phases by GPU and kernel task in trace order. Atomic ioctl entry
 and return (1 and 2) bracket validation and submission. A real apply (3)
@@ -124,6 +129,23 @@ words are raw timer halves. Reject disagreement, unstarted or reserved
 status, low word 1, high word 0, unchanged timestamps and ambiguous reuse.
 Even stable values need independent image and clock validation. The
 eight-bit count measures layer presentations, not physical retraces.
+
+The peer (10) samples the opposite slot immediately before arm or
+disable. It can reveal the previous slot's state after a long hold
+even if raster interrupts stopped. Raster samples (11) inspect both
+primary slots during an existing deferred raster callback. They carry
+the GPU semaphore value in `raster_timer` and its first-active-line
+conversion in `active_raw_ns` before DRM's raw-to-monotonic correction.
+The two slot reads are sequential. Neither records the write instant.
+Check for missing or repeated raster values and incomplete pairs.
+No reader requests a vblank reference or changes the notifier state.
+
+Compare each slot against its own pre-submit observation. A stable
+BEGUN word only becomes a candidate when the timer is valid and fresh.
+Distinguish samples during submission, between return and callback,
+during a hold and at replacement. Validate against the later FINISHED
+timer and independent image evidence. A missing BEGUN sample cannot
+rule out a shorter transition between observations.
 
 ## Color handoff
 
