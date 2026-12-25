@@ -24,8 +24,9 @@ jobs:
             ':!kernel-open/nvidia-modeset' ':!kernel-open/common/inc/nucleus-display.h' ':!src/nvidia-modeset/kapi' \
             ':!src/nvidia-modeset/src/nvkms-rm.c' ':!src/nvidia-modeset/src/nvkms-evo.c' \
             ':!src/nvidia-modeset/src/nvkms-modeset.c' ':!src/nvidia-modeset/include/nvkms-types.h' \
+            ':!src/nvidia-modeset/src/nvkms.c' ':!src/nvidia-modeset/include/nvkms-evo.h' \
             ':!src/nvidia-modeset/include/nucleus-raster.h' ':!src/nvidia-modeset/include/nucleus-clock.h'
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^6a6a695c2c5a499057e7786beca360bc52450947 '
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^c74a06234cedd2e6ea73b117431a87eb2a1bd984 '
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/clock-test.c -o "$RUNNER_TEMP/clock-test"
           "$RUNNER_TEMP/clock-test"
           cc -std=c11 -Wall -Wextra -Werror nucleus/cp-test.c -o "$RUNNER_TEMP/cp-test"

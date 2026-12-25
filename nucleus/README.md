@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twelve local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The fourteen local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -25,12 +25,54 @@ no upstream submission recorded.
 | 25f85ad | Fit per-device PTIMER rate, bound projection age and report rejected conversions. |
 | 0664c97 | Trace DRM timing inputs and the outcome of each vblank callback. |
 | 80aa35e | Initialize DRM timing constants and trace calibration decisions and resets. |
+| 08967f6 | Observe registration and the previous timestamp. Isolate CRC and RM probes. |
+| d8a66ce | Bracket capture updates and sample counters across a longer idle interval. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the twelve commits in table order. Compare
-the resulting tree with `git diff --exit-code 80aa35e HEAD -- kernel-open src`.
+start at the base and cherry-pick the fourteen commits in table order. Compare
+the resulting tree with `git diff --exit-code d8a66ce HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Candidate eleven observations
+
+Run unarmed resize and held markers first. Phase 14 brackets callback
+registration (1 start, 2 success, -1 failure, 0 unregistered). Phase 12
+includes the previous stored time and whether the first callback is
+still pending. Flag a jump from time zero and inspect the preceding
+registration. Never credit elapsed uptime to a new display binding.
+
+For a separate traced experiment, root writes one unsigned decimal
+value to `/sys/module/nvidia_modeset/parameters/nucleus_probe`.
+Use 256 times the GPU id observed in phase 11 plus the probe number.
+Zero disarms a pending request. The next supported owner checksum
+on that GPU while tracing consumes it. Verify consumption and the
+trace even when the requesting application succeeds. A failed or
+skipped fixture can leave the request armed. Clear it before any other run.
+
+| Probe | Evidence in phase 16 values A, B, C |
+| --- | --- |
+| 1 | Compositor, raster generator and output CRC in DMA order |
+| 2 | Diagnostic raster frame, line and pixel |
+| 3 | Low-power frame count, LOADV count, success mask (require 3) |
+| 4 | RM vblank count without the low latency hint |
+| 5 | RM vblank count with the low latency hint |
+
+Phase 15 begins one device experiment. Phase 17 ends it with sample
+count and result (0 completed, -1 invalidated, -2 setup failure).
+Require uninterrupted indices from zero. A completed counter probe
+requires two successful RM statuses independently. Their raw CPU
+brackets are in cal_before_ns and cal_after_ns. Unsupported controls
+and zero-filled failures provide no counter evidence. Leave the display
+idle between the two reads nine seconds apart. Verify interrupt expiry
+in the trace. The RM queries themselves may renew callbacks.
+
+CRC uses a single C3 notifier for one second. Phases 18 and 19 bound
+the interval after start and before stop. Entry timestamps are drain
+times. Do not assign them to refreshes. Reject empty, overflowed,
+truncated or interrupted captures. A second checksum, modeset or
+teardown cancels the experiment. Correlate transitions only after
+independently locating a frame boundary. No probe supplies a DRM counter.
 
 ## Candidate ten qualification
 
