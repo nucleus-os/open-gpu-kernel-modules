@@ -18,6 +18,8 @@ struct nucleus_observation {
     unsigned int trigger_line, blank_start, blank_end, htotal, vtotal;
     unsigned long long pixel_hz, to_active_ns;
     unsigned long long cal_gpu_ns, cal_cpu_raw_ns, cal_before_ns, cal_after_ns;
+    unsigned long long gpu_span_ns, cpu_span_ns, clock_error_ns, projected_raw_ns;
+    unsigned int clock_state;
 };
 
 /* Embedded in the KAPI device. Only the Linux trace provider traverses

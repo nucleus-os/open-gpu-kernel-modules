@@ -37,6 +37,11 @@ TRACE_EVENT(nucleus_display,
         __field(u64, cal_cpu_raw_ns)
         __field(u64, cal_before_ns)
         __field(u64, cal_after_ns)
+        __field(u64, gpu_span_ns)
+        __field(u64, cpu_span_ns)
+        __field(u64, clock_error_ns)
+        __field(u64, projected_raw_ns)
+        __field(u32, clock_state)
         __field(u32, state0)
         __field(u32, low0)
         __field(u32, high0)
@@ -58,6 +63,11 @@ TRACE_EVENT(nucleus_display,
         __entry->cal_cpu_raw_ns = obs->cal_cpu_raw_ns;
         __entry->cal_before_ns = obs->cal_before_ns;
         __entry->cal_after_ns = obs->cal_after_ns;
+        __entry->gpu_span_ns = obs->gpu_span_ns;
+        __entry->cpu_span_ns = obs->cpu_span_ns;
+        __entry->clock_error_ns = obs->clock_error_ns;
+        __entry->projected_raw_ns = obs->projected_raw_ns;
+        __entry->clock_state = obs->clock_state;
         __entry->phase = obs->phase;
         __entry->gpu = obs->gpu;
         __entry->head = obs->head;

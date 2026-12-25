@@ -5361,7 +5361,8 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
     NVEvoDmaPtr pDma;
     volatile const NvGpuSemaphore *pSema;
     NvU64 rgHwTimestamp = 0;
-    NvU64 rgCpuTimestamp = 0;
+    struct NucleusClock *clock = &pDevEvo->rasterClock;
+    struct NucleusProjection projection;
     NvU64 adjustedTimestamp = 0;
 
     if (head == NV_INVALID_HEAD) {
@@ -5379,30 +5380,20 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
         return 0;
     }
 
-    /*
-     * RG timestamp cannot be converted with invalid gpuCpuTimeDiff value '0'.
-     * In this case, return 0 to indicate an invalid timestamp to client. (DRM
-     * can fall back to use best estimate by ktime_get())
-     */
-    if (pDevEvo->gpuCpuTimeDiff == 0) {
-        return 0;
-    }
-
-    /*
-     * Convert RG timestamp to CPU timestamp:
-     * - Read the RG semaphore timestamp (gpu timer domain)
-     * - Subtract the gpu to cpu time diff to convert to CPU time domain
-     */
+    /* Validate the trigger, not the first active line which can legitimately
+     * still be in the future. Zero asks DRM for its software estimate. */
     rgHwTimestamp = ((NvU64)pSema->timeStamp.nanoseconds[1] << 32) |
                     (NvU64)pSema->timeStamp.nanoseconds[0];
-    rgCpuTimestamp = rgHwTimestamp - pDevEvo->gpuCpuTimeDiff;
+    projection = nucleusProject(clock, rgHwTimestamp, nvNucleusRawNs());
 
     /*
      * Adjust timestamp from RG trigger line to first active line (top of display).
      * DRM core expects vblank timestamps to correspond to the "physical top of display"
      * which is the first active/visible line, not the RG semaphore trigger line.
      */
-    adjustedTimestamp = rgCpuTimestamp + pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs;
+    if (projection.state == NUCLEUS_CLOCK_TRACKING) {
+        adjustedTimestamp = projection.raw + pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs;
+    }
 
     /* Preserve the exact timer used for this deferred callback. Never
      * enable a raster interrupt or acquire a vblank reference for tracing. */
@@ -5418,12 +5409,20 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
             .htotal = t->rasterSize.x, .vtotal = t->rasterSize.y,
             .pixel_hz = t->pixelClockHz,
             .to_active_ns = pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs,
-            .cal_gpu_ns = pDevEvo->calGpuNs, .cal_cpu_raw_ns = pDevEvo->calCpuRawNs,
-            .cal_before_ns = pDevEvo->calBeforeNs, .cal_after_ns = pDevEvo->calAfterNs,
+            .cal_gpu_ns = clock->anchor.gpu, .cal_cpu_raw_ns = clock->anchor.cpu,
+            .cal_before_ns = clock->anchor.before, .cal_after_ns = clock->anchor.after,
+            .gpu_span_ns = clock->gpuSpan, .cpu_span_ns = clock->cpuSpan,
+            .clock_error_ns = projection.error, .projected_raw_ns = projection.raw,
+            .clock_state = projection.state,
         };
         nvNucleusRaster(&obs);
     }
 
+    if (projection.state == NUCLEUS_CLOCK_DISCONTINUITY) {
+        *clock = (struct NucleusClock){0};
+        nvStopGpuCpuTimeDiffRefreshTimer(pDevEvo);
+        nvStartGpuCpuTimeDiffRefreshTimer(pDevEvo);
+    }
     return adjustedTimestamp;
 }
 
