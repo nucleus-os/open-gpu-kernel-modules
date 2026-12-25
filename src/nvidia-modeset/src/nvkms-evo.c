@@ -9295,6 +9295,8 @@ static void EndNucleusProbe(NVDevEvoPtr dev, NvBool completed)
             .rasterGeneratorCrc32 = probe->entries + NUCLEUS_CRC_LIMIT,
             .outputCrc32 = probe->entries + 2 * NUCLEUS_CRC_LIMIT,
         };
+        obs.phase = NUCLEUS_CRC_STOPPING;
+        nvNucleusTrace(&obs, NULL);
         dev->hal->StopCRC32Capture(dev, obs.head, &update);
         nvEvoUpdateAndKickOff(probe->disp, TRUE, &update, TRUE);
         if (!dev->hal->QueryCRC32(dev, &probe->dma, NUCLEUS_CRC_LIMIT,
@@ -9365,8 +9367,10 @@ void nvNucleusStartProbe(NVDispEvoPtr disp, NvU32 head)
         .probe = kind, .value_a = probe->displayId,
     };
     nvNucleusTrace(&probe->obs, NULL);
+    /* Leave time for both DRM interrupt shutoff and the RM query's
+     * callback budget to expire. Check actual gaps in the trace. */
     probe->timer = nvkms_alloc_timer(NucleusProbeTimer, dev, 0,
-                                     kind == NUCLEUS_CRC ? 1000000 : 5000000);
+                                     kind == NUCLEUS_CRC ? 1000000 : 9000000);
     if (!probe->timer) {
         goto fail;
     }
@@ -9387,6 +9391,8 @@ void nvNucleusStartProbe(NVDispEvoPtr disp, NvU32 head)
             disp->headState[head].timings.protocol, connector->or.primary,
             head, &update);
         nvEvoUpdateAndKickOff(disp, TRUE, &update, TRUE);
+        probe->obs.phase = NUCLEUS_CRC_ARMED;
+        nvNucleusTrace(&probe->obs, NULL);
     } else {
         SampleNucleusCounter(probe, 0);
     }

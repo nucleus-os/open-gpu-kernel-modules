@@ -1935,7 +1935,7 @@ static void nvkms_read_config_file_locked(void)
 /* Root arms one experiment for the next traced checksum on this GPU.
  * Pack the GPU id above the low byte so selection is atomic on x86-64. */
 static unsigned long nucleus_probe;
-module_param(nucleus_probe, ulong, 0600);
+module_param(nucleus_probe, ulong, 0644);
 MODULE_PARM_DESC(nucleus_probe, "One-shot (GPU id << 8) | display probe number");
 
 unsigned int nvNucleusTakeProbe(unsigned int gpu)
