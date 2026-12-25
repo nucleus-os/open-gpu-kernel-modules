@@ -42,6 +42,36 @@ class IdleEvidence(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "live vblank"):
             check(self.events[:-1], self.report)
 
+    def silent(self):
+        self.report["mode"] = {"hz": 120}
+        self.events[4]["ts"] = 50
+        samples = [dict(event(ts,27,index), raw=raw, lo=low, hi=high, lo2=low, hi2=high)
+                   for index,ts,raw,low,high in [(1,36,100,5,1), (2,50,9000000100,410065413,3)]]
+        self.events = sorted(samples + self.events, key=lambda e: e["ts"])
+        # Leave a gap between the end of the quiet window and timer expiry.
+        self.report["quiet"]["end"] = 49
+        return samples
+
+    def test_silent_wrap(self):
+        self.silent()
+        check(self.events, self.report, silent=True)
+        self.assertEqual(self.report["silent_delta_ns"], 9000000000)
+
+    def test_torn_dma(self):
+        self.silent()[1]["hi2"] = 4
+        with self.assertRaisesRegex(RuntimeError, "Unstable"):
+            check(self.events, self.report, silent=True)
+
+    def test_stale_dma(self):
+        self.silent()[1].update(hi=1, hi2=1, lo=5, lo2=5)
+        with self.assertRaisesRegex(RuntimeError, "did not advance"):
+            check(self.events, self.report, silent=True)
+
+    def test_cancelled(self):
+        self.silent()[1]["result"] = -1
+        with self.assertRaisesRegex(RuntimeError, "cancelled"):
+            check(self.events, self.report, silent=True)
+
 
 if __name__ == "__main__":
     unittest.main()

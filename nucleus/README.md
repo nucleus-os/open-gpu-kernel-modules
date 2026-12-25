@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The sixteen local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The seventeen local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -29,10 +29,11 @@ no upstream submission recorded.
 | d8a66ce | Bracket capture updates and sample counters across a longer idle interval. |
 | 694a57f | Pair NVKMS queued work with dispatch and trace vblank clients and raster programming. |
 | bdec36b | Identify vblank semaphore control openers and separate count updates from requests. |
+| 9db9a69 | Bracket a temporary C6 raster WRITE and report timing and VRR state. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the sixteen commits in table order. Compare
-the resulting tree with `git diff --exit-code bdec36b HEAD -- kernel-open src`.
+start at the base and cherry-pick the seventeen commits in table order. Compare
+the resulting tree with `git diff --exit-code 9db9a69 HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
 
@@ -70,6 +71,37 @@ only at the observed mode. A vector can carry other GPU activity.
 An idle vector does not prove autonomous retrace counting, and a DRM
 sequence jump can come from elapsed-time reconstruction. No RM counter
 queries or clock changes belong in this baseline.
+
+## Candidate fourteen silent raster qualification
+
+Use the console procedure with `--compare` and retain the JSON in a
+file. Both passes measure the same six-second quiet interval followed
+by a separate four-second tail. The first pass uses normal shutoff.
+The second arms selector 6 only after a clean baseline and after its
+own active sample. Do not arm this selector by hand. Only the traced
+last raster unsubscribe on the selected device can consume it.
+
+On one active head with empty callback lists the C6 path reuses the
+existing reserved DMA slot and line in continuous WRITE mode. A
+nine-second driver timer reads the slot before disabling the binding.
+The tail includes that update. An earlier registration, modeset or
+core teardown cancels the experiment. Phase 27 results 1, 2 and -1
+identify the initial read, timed read and cancellation. Phase 25
+records the final disable, after DRM unregistration in the WRITE pass.
+Require matching double reads and compare the PTIMER advance to raw
+elapsed time. The two-period tolerance detects gross staleness only.
+Check the quiet MSI counts independently. No event during this window
+alone can establish freshness, exact cadence or the number of retraces.
+
+In `timing`, phase 11 slot zero represents one GPU raster observation.
+Fields a, b and c report device VRR enablement, head activation and
+timing type. Phase 12 carries DRM frame duration in ns, count before
+and after, previous, offered and stored timestamps and first-callback
+status. Separate the first callback after each registration from
+steady delivery. Compare positive timer differences to hardware totals
+and actual DRM increments. Retain repeated or missing timestamps.
+An observed pass indicates capture integrity. It does not certify
+interrupt suppression, idle power or a production timing source.
 
 ## Candidate thirteen semaphore activity
 

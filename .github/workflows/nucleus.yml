@@ -26,8 +26,9 @@ jobs:
             ':!src/nvidia-modeset/src/nvkms-modeset.c' ':!src/nvidia-modeset/include/nvkms-types.h' \
             ':!src/nvidia-modeset/src/nvkms.c' ':!src/nvidia-modeset/include/nvkms-evo.h' \
             ':!src/nvidia-modeset/src/nvkms-vblank-sem-control.c' \
+            ':!src/nvidia-modeset/src/nvkms-evo3.c' \
             ':!src/nvidia-modeset/include/nucleus-raster.h' ':!src/nvidia-modeset/include/nucleus-clock.h'
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^5b64fddf47fd82ad9cab6724e294a4ab87ebd263 '
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^0bdab3af725ebf1f7f83b2c4434f1f293984e36c '
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/clock-test.c -o "$RUNNER_TEMP/clock-test"
           "$RUNNER_TEMP/clock-test"
           cc -std=c11 -Wall -Wextra -Werror nucleus/cp-test.c -o "$RUNNER_TEMP/cp-test"
