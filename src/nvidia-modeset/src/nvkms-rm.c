@@ -5419,6 +5419,20 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
     }
 
     if (projection.state == NUCLEUS_CLOCK_DISCONTINUITY) {
+        /* The slot mapping may already be gone. Report the reset even
+         * when nvNucleusRaster could not publish a pair for this head. */
+        if (nvNucleusTraceEnabled()) {
+            const struct nucleus_observation obs = {
+                .phase = NUCLEUS_CALIBRATION,
+                .gpu = pDevEvo->pSubDevices[0]->gpuId,
+                .head = apiHead,
+                .cal_reason = NUCLEUS_CAL_DISCONTINUITY,
+                .raster_timer = rgHwTimestamp,
+                .cal_gpu_ns = clock->anchor.gpu,
+                .cal_cpu_raw_ns = clock->anchor.cpu,
+            };
+            nvNucleusTrace(&obs, NULL);
+        }
         *clock = (struct NucleusClock){0};
         nvStopGpuCpuTimeDiffRefreshTimer(pDevEvo);
         nvStartGpuCpuTimeDiffRefreshTimer(pDevEvo);

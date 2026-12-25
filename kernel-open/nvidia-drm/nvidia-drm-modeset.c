@@ -870,6 +870,12 @@ int nv_drm_atomic_commit(struct drm_device *dev,
      */
     drm_atomic_helper_update_legacy_modeset_state(dev, state);
 
+    /* This custom commit path must also publish the adjusted mode's
+     * timing before apply can enable vblank on the new CRTC state. */
+    if (nv_drm_vblank_module_param) {
+        drm_atomic_helper_calc_timestamping_constants(state);
+    }
+
     /*
      * nv_drm_atomic_commit_internal() must not return failure after
      * calling drm_atomic_helper_swap_state().

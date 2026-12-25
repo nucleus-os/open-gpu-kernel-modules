@@ -42,6 +42,7 @@ TRACE_EVENT(nucleus_display,
         __field(u64, clock_error_ns)
         __field(u64, projected_raw_ns)
         __field(u32, clock_state)
+        __field(u32, cal_reason)
         __field(u32, drm_pipe)
         __field(u32, drm_frame_ns)
         __field(u32, drm_line_ns)
@@ -78,6 +79,7 @@ TRACE_EVENT(nucleus_display,
         __entry->clock_error_ns = obs->clock_error_ns;
         __entry->projected_raw_ns = obs->projected_raw_ns;
         __entry->clock_state = obs->clock_state;
+        __entry->cal_reason = obs->cal_reason;
         __entry->drm_pipe = obs->drm_pipe;
         __entry->drm_frame_ns = obs->drm_frame_ns;
         __entry->drm_line_ns = obs->drm_line_ns;

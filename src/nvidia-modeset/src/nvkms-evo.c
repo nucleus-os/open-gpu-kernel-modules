@@ -5595,6 +5595,30 @@ void nvSuspendDevEvo(NVDevEvoRec *pDevEvo)
     nvFreeCoreChannelEvo(pDevEvo);
 }
 
+/* Keep the attempted pair even when rejection cleared the anchor. The
+ * spans describe the fit AFTER the decision. No extra RM calls or timers. */
+static void TraceRasterCalibration(NVDevEvoPtr pDevEvo,
+                                   struct NucleusSample sample,
+                                   enum NucleusCalibration reason,
+                                   NvU32 status)
+{
+    if (nvNucleusTraceEnabled() && pDevEvo->pSubDevices[0] != NULL) {
+        const struct nucleus_observation obs = {
+            .phase = NUCLEUS_CALIBRATION,
+            .gpu = pDevEvo->pSubDevices[0]->gpuId,
+            .cal_reason = reason,
+            .result = status,
+            .cal_before_ns = sample.before,
+            .cal_cpu_raw_ns = sample.cpu,
+            .cal_after_ns = sample.after,
+            .cal_gpu_ns = sample.gpu,
+            .gpu_span_ns = pDevEvo->rasterClock.gpuSpan,
+            .cpu_span_ns = pDevEvo->rasterClock.cpuSpan,
+        };
+        nvNucleusTrace(&obs, NULL);
+    }
+}
+
 /*!
  * Free the EVO core channel.
  *
@@ -5608,7 +5632,11 @@ void nvFreeCoreChannelEvo(NVDevEvoPtr pDevEvo)
 
     /* Core teardown (including suspend) ends this clock epoch. */
     nvStopGpuCpuTimeDiffRefreshTimer(pDevEvo);
-    pDevEvo->rasterClock = (struct NucleusClock){0};
+    if (pDevEvo->rasterClock.anchor.gpu) {
+        pDevEvo->rasterClock = (struct NucleusClock){0};
+        TraceRasterCalibration(pDevEvo, (struct NucleusSample){0},
+                               NUCLEUS_CAL_TEARDOWN, NVOS_STATUS_SUCCESS);
+    }
     ClearApiHeadState(pDevEvo);
 
     nvEvoCancelPostFlipIMPTimer(pDevEvo);
@@ -8856,6 +8884,7 @@ void nvUpdateGpuCpuTimeDiff(NVDevEvoPtr pDevEvo)
 {
     NV2080_CTRL_TIMER_GET_GPU_CPU_TIME_CORRELATION_INFO_PARAMS params = { 0 };
     struct NucleusSample sample = { 0 };
+    enum NucleusCalibration reason;
     NvU32 ret;
 
     params.cpuClkId = DRF_NUM(2080, _TIMER_GPU_CPU_TIME, _CPU_CLK_ID_SOURCE,
@@ -8878,7 +8907,8 @@ void nvUpdateGpuCpuTimeDiff(NVDevEvoPtr pDevEvo)
     } else {
         nvEvoLogDev(pDevEvo, EVO_LOG_WARN, "Failed to calculate GPU-CPU timer difference");
     }
-    nucleusCalibrate(&pDevEvo->rasterClock, sample);
+    reason = nucleusCalibrate(&pDevEvo->rasterClock, sample);
+    TraceRasterCalibration(pDevEvo, sample, reason, ret);
 }
 
 /*!

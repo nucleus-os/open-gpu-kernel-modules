@@ -16,6 +16,24 @@ struct NucleusClock {
     NucleusNs gpuSpan, cpuSpan, spanError;
 };
 
+/* Phase 13 reports the action taken on the sample, independently of
+ * the validity of any subsequent raster projection (phase 11). */
+enum NucleusCalibration {
+    NUCLEUS_CAL_TEARDOWN = 1,
+    NUCLEUS_CAL_MISSING,
+    NUCLEUS_CAL_BRACKET,
+    NUCLEUS_CAL_APERTURE,
+    NUCLEUS_CAL_FIRST,
+    NUCLEUS_CAL_NONMONOTONIC,
+    NUCLEUS_CAL_HISTORY,
+    NUCLEUS_CAL_STEP,
+    NUCLEUS_CAL_DRIFT,
+    NUCLEUS_CAL_RATE,
+    NUCLEUS_CAL_REANCHOR,
+    NUCLEUS_CAL_FIT,
+    NUCLEUS_CAL_DISCONTINUITY
+};
+
 enum NucleusClockState {
     NUCLEUS_CLOCK_INVALID = 1,
     NUCLEUS_CLOCK_WARMING,
@@ -47,18 +65,30 @@ static inline NucleusNs nucleusRadius(struct NucleusSample s)
 
 /* The aperture and rate limits are qualification policy, not measured
  * accuracy. A failed query cannot extend a previous calibration's life. */
-static inline void nucleusCalibrate(struct NucleusClock *c, struct NucleusSample s)
+static inline enum NucleusCalibration nucleusCalibrate(
+    struct NucleusClock *c, struct NucleusSample s)
 {
     struct NucleusSample a = c->anchor, b = c->baseline;
     NucleusNs dc, dg, error;
+    enum NucleusCalibration reason;
 
-    if (!s.gpu || !s.before || s.cpu < s.before || s.cpu > s.after ||
-        s.after - s.before > 100000) {
-        *c = (struct NucleusClock){0};
-        return;
-    }
-    if (!a.gpu || s.cpu <= a.cpu || s.gpu <= a.gpu ||
-        s.cpu - b.cpu > NUCLEUS_HISTORY_NS)
+    reason = NUCLEUS_CAL_MISSING;
+    if (!s.gpu || !s.before)
+        goto invalidate;
+    reason = NUCLEUS_CAL_BRACKET;
+    if (s.cpu < s.before || s.cpu > s.after)
+        goto invalidate;
+    reason = NUCLEUS_CAL_APERTURE;
+    if (s.after - s.before > 100000)
+        goto invalidate;
+    reason = NUCLEUS_CAL_FIRST;
+    if (!a.gpu)
+        goto restart;
+    reason = NUCLEUS_CAL_NONMONOTONIC;
+    if (s.cpu <= a.cpu || s.gpu <= a.gpu)
+        goto restart;
+    reason = NUCLEUS_CAL_HISTORY;
+    if (s.cpu - b.cpu > NUCLEUS_HISTORY_NS)
         goto restart;
 
     dc = s.cpu - a.cpu;
@@ -66,6 +96,7 @@ static inline void nucleusCalibrate(struct NucleusClock *c, struct NucleusSample
     error = nucleusRadius(s) + nucleusRadius(a);
     /* Reject steps even on short re-anchors. Limit frequency skew to
      * 500 ppm plus the uncertainty of the two observations. */
+    reason = NUCLEUS_CAL_STEP;
     if (nucleusDistance(dc, dg) > dc / 2000 + error)
         goto restart;
     if (c->gpuSpan) {
@@ -73,6 +104,7 @@ static inline void nucleusCalibrate(struct NucleusClock *c, struct NucleusSample
         NucleusNs correction = dg * change / c->gpuSpan;
         NucleusNs predicted = c->gpuSpan > c->cpuSpan ?
                               dg - correction : dg + correction;
+        reason = NUCLEUS_CAL_DRIFT;
         if (nucleusDistance(predicted, dc) >
             error + dg * c->spanError / c->gpuSpan + dg / 200000 + 2)
             goto restart;
@@ -80,20 +112,25 @@ static inline void nucleusCalibrate(struct NucleusClock *c, struct NucleusSample
     c->anchor = s;
     dc = s.cpu - b.cpu;
     if (dc < NUCLEUS_FIT_NS)
-        return;
+        return NUCLEUS_CAL_REANCHOR;
 
     dg = s.gpu - b.gpu;
     error = nucleusRadius(s) + nucleusRadius(b);
+    reason = NUCLEUS_CAL_RATE;
     if (nucleusDistance(dc, dg) > dc / 2000 + error)
         goto restart;
     c->gpuSpan = dg;
     c->cpuSpan = dc;
     c->spanError = error;
     c->baseline = s;
-    return;
+    return NUCLEUS_CAL_FIT;
 
 restart:
     *c = (struct NucleusClock){ .anchor = s, .baseline = s };
+    return reason;
+invalidate:
+    *c = (struct NucleusClock){0};
+    return reason;
 }
 
 /* Scale only the difference from unity. At most 30 s times 15.2 ms
