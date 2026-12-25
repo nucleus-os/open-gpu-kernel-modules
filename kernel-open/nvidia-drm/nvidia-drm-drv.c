@@ -1003,8 +1003,25 @@ static int nv_drm_dev_load(struct drm_device *dev)
     if (nv_drm_vblank_module_param) {
         if (!nv_drm_workthread_init(&nv_dev->vblank_worker, "nvidia-drm-vblank-notification")) {
             NV_DRM_DEV_LOG_WARN(nv_dev, "Failed to init vblank worker, vblank notification not enabled.");
+        } else if (drm_vblank_init(dev, dev->mode_config.num_crtc)) {
+            NV_DRM_DEV_LOG_WARN(nv_dev, "Failed to initialize DRM vblank");
+#if defined(NV_DRM_CRTC_FUNCS_HAS_GET_VBLANK_TIMESTAMP)
         } else {
-            drm_vblank_init(dev, dev->mode_config.num_crtc);
+            /*
+             * Only advertise the monotonic callback and uncounted startup
+             * contract on devices with the vblank path enabled. This says
+             * nothing about the validity of a particular flip.
+             */
+            struct drm_crtc *crtc;
+            struct drm_property *clock = drm_property_create_range(
+                dev, DRM_MODE_PROP_IMMUTABLE, "NV_NUCLEUS_VBLANK_CLOCK", 0, 1);
+
+            if (clock) {
+                nv_drm_for_each_crtc(crtc, dev) {
+                    drm_object_attach_property(&crtc->base, clock, 1);
+                }
+            }
+#endif
         }
     }
 #if !defined(NV_DRM_CRTC_STATE_HAS_NO_VBLANK)
