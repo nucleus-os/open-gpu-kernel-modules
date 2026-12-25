@@ -11,35 +11,38 @@ symbols=${2:-$stock/Module.symvers}
 [[ -r $symbols && -r /lib/modules/$kernel/build/Module.symvers ]] || {
     echo "Missing 620.85.02 DKMS symbols or headers for $kernel" >&2; exit 1;
 }
-git diff --quiet HEAD -- kernel-open || { echo "Commit kernel changes first" >&2; exit 1; }
+git diff --quiet HEAD -- kernel-open src || { echo "Commit driver changes first" >&2; exit 1; }
 out=$PWD/nucleus/out/$kernel
 mkdir -p "$out"
 work=$(mktemp -d "$out/build.XXXXXXXX")
 echo "Isolated DKMS tree: $work"
-name=nucleus-nvidia-drm
-version=620.85.02.nucleus3
+name=nucleus-nvidia-display
+version=620.85.02.nucleus4
 src=$work/src/$name-$version
 mkdir -p "$src" "$work/dkms"
-git archive HEAD:kernel-open Kbuild Makefile conftest.sh count-lines.mk \
-    header-presence-tests.mk pahole.sh common nvidia-drm | tar -x -C "$src"
+git archive HEAD Makefile utils.mk version.mk nv-compiler.sh src/common src/nvidia-modeset \
+    src/nvidia/arch/nvalloc/unix/include kernel-open/{Kbuild,Makefile,conftest.sh,count-lines.mk,header-presence-tests.mk,pahole.sh,common,nvidia-drm,nvidia-modeset} | tar -x -C "$src"
 install -m644 nucleus/dkms.conf "$src/"
-install -m755 nucleus/refuse-install "$src/"
+install -m755 nucleus/refuse-install nucleus/build-display "$src/"
 install -m644 COPYING "$src/"
 # Package only source. Supply per-kernel symbols separately on each build.
-tar --sort=name --mtime="@$(git log -1 --format=%ct -- kernel-open)" \
+git log -1 --format=%ct -- kernel-open src > "$src/build-epoch"
+tar --sort=name --mtime="@$(cat "$src/build-epoch")" \
     --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
     -C "$work/src" -cf - "$name-$version" | gzip -n > "$work/source.tar.gz"
-awk '$3 ~ /(^|\/)nvidia-modeset$/ {print}' "$symbols" > "$src/modeset.symvers"
-grep -q 'nvKmsKapiGetFunctionsTable' "$src/modeset.symvers"
+awk '$3 ~ /(^|\/)nvidia$/ {print}' "$symbols" > "$src/core.symvers"
+grep -q 'nvidia_get_rm_ops' "$src/core.symvers"
 # Never register, sign or install anything in the system DKMS tree.
 try_sign_modules=false dkms build --dkmstree "$work/dkms" --sourcetree "$work/src" \
     -m "$name" -v "$version" -k "$kernel"
-module=$work/dkms/$name/$version/$kernel/x86_64/module/nvidia-drm.ko
-if [[ -f $module.zst ]]; then
-    zstd -dq "$module.zst" -o "$work/nvidia-drm.ko"
-else
-    cp "$module" "$work/nvidia-drm.ko"
-fi
+for file in nvidia-modeset.ko nvidia-drm.ko; do
+    module=$work/dkms/$name/$version/$kernel/x86_64/module/$file
+    if [[ -f $module.zst ]]; then
+        zstd -dq "$module.zst" -o "$work/$file"
+    else
+        cp "$module" "$work/$file"
+    fi
+done
 cd "$work"
-sha256sum source.tar.gz nvidia-drm.ko
-echo "Candidate: $work/nvidia-drm.ko"
+sha256sum source.tar.gz nvidia-drm.ko nvidia-modeset.ko
+echo "Candidate directory: $work"

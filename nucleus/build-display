@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset ARCH
+make -j8 NV_BUILD_USER=nucleus NV_BUILD_HOST=builder DATE="date -u -d @$(cat build-epoch)" \
+    kernel-open/nvidia-modeset/nv-modeset-kernel.o_binary
+make -C kernel-open -j8 NV_KERNEL_MODULES='nvidia-modeset nvidia-drm' KERNEL_UNAME="$1" \
+    KCFLAGS="-fdebug-prefix-map=$PWD=." KBUILD_EXTRA_SYMBOLS="$PWD/core.symvers" modules

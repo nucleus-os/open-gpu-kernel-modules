@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Qualify one Ubuntu NVIDIA DRM overlay without changing system DKMS."""
+"""Qualify an NVIDIA modeset and DRM pair without changing system DKMS."""
 import argparse
 import hashlib
 import os
@@ -33,26 +33,55 @@ def imports(path):
             (row.split() for row in run("modprobe", "--show-modversions", path).splitlines())}
 
 
-def validate(candidate, target):
-    require(field(candidate, "name") == "nvidia_drm" and
-            field(candidate, "version") == VERSION and
-            field(candidate, "vermagic") == field(target.stock, "vermagic") and
-            field(candidate, "srcversion") and
-            field(candidate, "srcversion") != field(target.stock, "srcversion") and
-            b"NV_NUCLEUS_VBLANK_CLOCK\0" in candidate.read_bytes(),
-            "Wrong driver, kernel ABI or missing Nucleus clock contract")
+DRM = "nvidia-drm"
+MODESET = "nvidia-modeset"
+PAIR = (MODESET, DRM)
+HOOKS = {"nvNucleusTrace", "nvNucleusTraceEnabled"}
+
+
+def exports(path):
+    return {name: int(crc, 16) for crc, name in
+            (row.split() for row in run("modprobe", "--show-exports", path).splitlines())}
+
+
+def validate(directory, target):
     expected = {}
     with (target.tree / "build/Module.symvers").open() as symbols:
         for row in symbols:
             crc, name, *_ = row.split()
             expected[name] = int(crc, 16)
-    expected.update(imports(target.stock))
-    actual = imports(candidate)
-    require({"ktime_get_snapshot_id", "ktime_get_ts64"} <= actual.keys(),
-            "Missing clock imports")
-    bad = [name for name, crc in actual.items() if expected.get(name) != crc]
-    require(not bad, f"Unmatched module symbols {bad}")
-    print(f"{target.kernel} matched {len(actual)} imports, srcversion {field(candidate, 'srcversion')}")
+    expected.update(exports(target.stock("nvidia")))
+    for name in PAIR:
+        candidate = directory / (name + ".ko")
+        stock = target.stock(name)
+        require(field(candidate, "name") == name.replace("-", "_") and
+                field(candidate, "version") == VERSION and
+                field(candidate, "vermagic") == field(stock, "vermagic") and
+                field(candidate, "srcversion") and
+                field(candidate, "srcversion") != field(stock, "srcversion"),
+                f"{name}: wrong driver, kernel ABI or stock image")
+        actual = imports(candidate)
+        bad = [symbol for symbol, crc in actual.items() if expected.get(symbol) != crc]
+        require(actual and not bad, f"{name}: unmatched symbols {bad}")
+        if name == MODESET:
+            provided = exports(candidate)
+            require(HOOKS <= provided.keys(), "Missing NVKMS trace exports")
+            expected.update(provided)
+        else:
+            require(HOOKS | {"ktime_get_snapshot_id", "ktime_get_ts64"} <= actual.keys()
+                    and b"NV_NUCLEUS_VBLANK_CLOCK\0" in candidate.read_bytes(),
+                    "Missing paired DRM trace or clock support")
+        print(f"{name} matched {len(actual)} imports, srcversion {field(candidate, 'srcversion')}")
+
+
+def exchange(left, right):
+    # Linux renameat2(RENAME_EXCHANGE) publishes both files in one directory
+    # operation. Both names are absolute and on the same filesystem.
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(-100, os.fsencode(left), -100, os.fsencode(right), 2):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
 
 
 class Overlay:
@@ -61,10 +90,14 @@ class Overlay:
         self.root = root
         self.kernel = kernel
         self.tree = root / "lib/modules" / kernel
-        self.stock = self.tree / "updates/dkms/nvidia-drm.ko.zst"
-        self.module = self.tree / "updates/nucleus/nvidia-drm.ko"
+        self.directory = self.tree / "updates/nucleus"
         self.rule = root / "etc/depmod.d" / f"nucleus-nvidia-{kernel}.conf"
-        self.content = f"override nvidia-drm {kernel} updates/nucleus\n"
+
+    def stock(self, name):
+        return self.tree / "updates/dkms" / (name + ".ko.zst")
+
+    def content(self, names):
+        return "".join(f"override {name} {self.kernel} updates/nucleus\n" for name in names)
 
     def index(self):
         if self.root == Path("/"):
@@ -72,90 +105,78 @@ class Overlay:
         else:
             run("depmod", "-b", self.root, "-C", self.rule.parent, "-a", self.kernel)
 
-    def selected(self, path):
-        selected = Path(run("modinfo", "-b", self.root, "-k", self.kernel, "-n", "nvidia_drm"))
-        require(selected.samefile(path), f"{self.kernel} selects {selected}, expected {path}")
+    def selected(self, names):
+        for name in PAIR:
+            path = self.directory / (name + ".ko") if name in names else self.stock(name)
+            selected = Path(run("modinfo", "-b", self.root, "-k", self.kernel, "-n", name))
+            require(selected.samefile(path), f"{self.kernel} selects {selected}, expected {path}")
 
-    def installed(self):
-        require(self.rule.read_text() == self.content and field(self.module, "signer"),
-                "Missing overlay rule or signature")
-        self.selected(self.module)
+    def layout(self):
+        # Recognize the prior DRM-only installation solely for migration/rollback.
+        require(not self.directory.is_symlink() and not self.rule.is_symlink(),
+                "Unexpected overlay symlink")
+        files = set(self.directory.iterdir()) if self.directory.exists() else set()
+        rule = self.rule.read_text() if self.rule.exists() else ""
+        for names in ((), (DRM,), PAIR):
+            if files == {self.directory / (n + ".ko") for n in names} and rule == self.content(names):
+                for path in files:
+                    require(path.is_file() and not path.is_symlink() and field(path, "signer")
+                            and field(path, "version") == VERSION and
+                            field(path, "name") == path.stem.replace("-", "_"),
+                            "Unrecognized overlay module")
+                return names
+        raise SystemExit("Unexpected files or rule in the Nucleus overlay")
 
-    def activate(self, signed, recovery):
-        self.selected(self.stock)
-        recovery.selected(recovery.stock)
-        self.module.parent.mkdir(exist_ok=True)
-        with self.module.open("xb") as out:
+    def rule_for(self, names):
+        if not names:
+            self.rule.unlink(missing_ok=True)
+            return
+        with tempfile.NamedTemporaryFile(dir=self.rule.parent, mode="w", delete=False) as out:
+            out.write(self.content(names))
+        temp = Path(out.name)
+        temp.chmod(0o644)
+        temp.replace(self.rule)
+
+    def publish(self, source, recovery):
+        before = self.layout()
+        after = PAIR if source else ()
+        recovery.selected(())
+        self.directory.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=self.tree.parent) as tmp:
+            incoming = Path(tmp) / "display"
+            incoming.mkdir(mode=0o755)
+            for name in after:
+                file = name + ".ko"
+                shutil.copyfile(source / file, incoming / file)
+                (incoming / file).chmod(0o644)
+            exchange(incoming, self.directory)
             try:
-                out.write(signed.read_bytes())
-                out.flush()
-                self.module.chmod(0o644)
-            except BaseException:
-                self.module.unlink()
-                raise
-        try:
-            rule = self.rule.open("x")
-            try:
-                with rule:
-                    rule.write(self.content)
+                self.rule_for(after)
                 self.index()
-                self.installed()
-                recovery.selected(recovery.stock)
+                require(self.layout() == after, "Overlay layout mismatch")
+                self.selected(after)
+                recovery.selected(())
             except BaseException:
-                self.rule.unlink()
-                raise
-        except BaseException:
-            self.module.unlink()
-            self.index()
-            raise
-
-    def replace(self, signed, recovery):
-        self.installed()
-        recovery.selected(recovery.stock)
-        # Keep both names outside depmod's module suffixes. Rename on the
-        # same filesystem so readers always see a complete signed image.
-        with tempfile.TemporaryDirectory(dir=self.module.parent) as directory:
-            previous = Path(directory) / "previous"
-            incoming = Path(directory) / "incoming"
-            os.link(self.module, previous)
-            shutil.copyfile(signed, incoming)
-            incoming.chmod(0o644)
-            try:
-                incoming.replace(self.module)
+                exchange(incoming, self.directory)
+                self.rule_for(before)
                 self.index()
-                self.installed()
-                recovery.selected(recovery.stock)
-            except BaseException:
-                previous.replace(self.module)
-                self.index()
-                self.installed()
+                self.selected(before)
                 raise
-
-    def rollback(self):
-        if self.rule.exists():
-            require(self.rule.read_text() == self.content, "Unrecognized depmod rule")
-        if self.module.exists():
-            require(b"NV_NUCLEUS_VBLANK_CLOCK\0" in self.module.read_bytes(),
-                    "Refusing to remove an unknown module")
-        self.rule.unlink(missing_ok=True)
-        self.module.unlink(missing_ok=True)
-        self.index()
-        self.selected(self.stock)
 
 
 def stock_check(target):
-    for name in ("nvidia", "nvidia-modeset", "nvidia-drm"):
-        path = target.stock.with_name(name + ".ko.zst")
+    for name in ("nvidia", *PAIR):
+        path = target.stock(name)
         require(field(path, "version") == VERSION and field(path, "signer") and
                 field(path, "vermagic").split()[0] == target.kernel,
                 f"Expected signed Ubuntu NVIDIA {VERSION} modules for {target.kernel}")
-        if name != "nvidia-drm":
+        if name == "nvidia":
             target_path = run("modinfo", "-k", target.kernel, "-n", name)
             require(path.samefile(target_path), f"Unexpected selection {target_path}")
     require(Path("/boot", "vmlinuz-" + target.kernel).is_file(), "Missing kernel image")
     files = run("lsinitramfs", "/boot/initrd.img-" + target.kernel)
-    require(not re.search(r"/nvidia[-_]drm\.ko\b", files),
-            f"{target.kernel} initramfs contains NVIDIA DRM. Inspect before proceeding.")
+    require(not re.search(r"/nvidia[-_](drm|modeset)\.ko\b", files),
+            f"{target.kernel} initramfs contains a display module. Inspect before proceeding.")
 
 
 def check_certificate(tmp, target):
@@ -169,8 +190,9 @@ def check_certificate(tmp, target):
             "Ubuntu signing certificate absent from enrolled MOKs")
     serial = run("openssl", "x509", "-inform", "DER", "-in", cert,
                  "-noout", "-serial").split("=")[1]
-    require(int(serial, 16) == int(field(target.stock, "sig_key").replace(":", ""), 16),
-            "Stock module was signed with a different certificate")
+    for name in PAIR:
+        key = field(target.stock(name), "sig_key").replace(":", "")
+        require(int(serial, 16) == int(key, 16), f"Unexpected {name} signing certificate")
     print("Enrolled MOK matches stock signing serial")
 
 
@@ -181,109 +203,117 @@ def sign(module, target, key, cert):
 
 def rehearse(tmp, candidate, target, recovery):
     key, cert = tmp / "test.key", tmp / "test.der"
-    unsigned = tmp / "unsigned.ko"
-    shutil.copyfile(candidate, unsigned)
     run("openssl", "req", "-quiet", "-new", "-x509", "-newkey", "rsa:2048",
         "-nodes", "-subj", "/CN=Nucleus test only", "-keyout", key,
         "-outform", "DER", "-out", cert)
-    sign(candidate, target, key, cert)
     trial, rescue = [Overlay(tmp, item.kernel) for item in (target, recovery)]
     trial.rule.parent.mkdir(parents=True)
     shutil.copy("/etc/depmod.d/ubuntu.conf", trial.rule.parent)
     for item, real in ((trial, target), (rescue, recovery)):
-        item.stock.parent.mkdir(parents=True)
-        shutil.copy(real.stock, item.stock)
+        item.stock(DRM).parent.mkdir(parents=True)
+        for name in PAIR:
+            shutil.copy(real.stock(name), item.stock(name))
         for name in ("modules.order", "modules.builtin", "modules.builtin.modinfo"):
             (item.tree / name).touch()
         item.index()
-    trial.activate(target.module if target.module.exists() else candidate, rescue)
-    trial.replace(candidate, rescue)
-    require(trial.module.read_bytes() == candidate.read_bytes(),
-            "Replacement did not select the new module")
+        item.selected(())
+    prior = target.layout()
+    if prior:
+        shutil.copytree(target.directory, trial.directory)
+        trial.rule_for(prior)
+        trial.index()
+    trial.selected(prior)
+    sign(candidate / "nvidia-modeset.ko", target, key, cert)
     try:
-        trial.replace(unsigned, rescue)
+        trial.publish(candidate, rescue)
     except SystemExit as error:
-        require(str(error) == "Missing overlay rule or signature", str(error))
+        require(str(error) == "Unrecognized overlay module", str(error))
     else:
-        raise SystemExit("Unsigned replacement escaped validation")
-    require(trial.module.read_bytes() == candidate.read_bytes(),
-            "Failed replacement lost the previous module")
-    trial.installed()
-    rescue.selected(rescue.stock)
-    trial.rollback()
-    rescue.selected(rescue.stock)
-    # Force post-index validation to fail and require automatic restoration.
-    try:
-        trial.activate(unsigned, rescue)
-    except SystemExit as error:
-        require(str(error) == "Missing overlay rule or signature", str(error))
-    else:
-        raise SystemExit("Unsigned activation escaped validation")
-    trial.selected(trial.stock)
-    require(not trial.rule.exists() and not trial.module.exists(), "Overlay leaked")
-    print("Temporary signing, selection, replacement, rollback and failure recovery passed")
+        raise SystemExit("Unsigned DRM module escaped validation")
+    require(trial.layout() == prior, "Failed migration changed the layout")
+    for name in prior:
+        file = name + ".ko"
+        require((trial.directory / file).read_bytes() == (target.directory / file).read_bytes(),
+                "Failed migration lost an existing module")
+    sign(candidate / "nvidia-drm.ko", target, key, cert)
+    trial.publish(candidate, rescue)
+    trial.publish(candidate, rescue)
+    for name in PAIR:
+        file = name + ".ko"
+        require((trial.directory / file).read_bytes() == (candidate / file).read_bytes(),
+                "Installed bytes differ")
+    trial.publish(None, rescue)
+    trial.publish(candidate, rescue)
+    trial.publish(None, rescue)
+    print("Test signing, failed migration, paired replacement, fresh install and rollback passed")
+
+
+def verify(target):
+    require(target.layout() == PAIR, "Expected both display modules")
+    validate(target.directory, target)
+    for name in PAIR:
+        module = target.directory / (name + ".ko")
+        live = Path("/sys/module", name.replace("-", "_"))
+        note = (live / "notes/.note.gnu.build-id").read_bytes()
+        require(len(note) > 16 and note in module.read_bytes(), f"{name} build ID mismatch")
+        for key in ("srcversion", "version"):
+            require((live / key).read_text().strip() == field(module, key),
+                    f"{name} differs in {key}")
+    require(Path("/sys/module/nvidia_drm/parameters/vblank").read_text().strip() == "Y",
+            "Vblank disabled")
+    print("Paired driver loaded with vblank enabled. Physical qualification pending.")
 
 
 def main(args):
     target = Overlay(Path("/"), args.kernel)
     recovery = Overlay(Path("/"), args.recovery)
     require(target.kernel != recovery.kernel, "Choose a distinct stock recovery kernel")
-    if args.action in ("stage", "replace", "rollback"):
-        require(os.geteuid() == 0, "Run with sudo")
-    else:
-        require(os.geteuid() != 0, "Run unprivileged")
+    privileged = args.action in ("stage", "replace", "rollback")
+    require(privileged == (os.geteuid() == 0), "Run with sudo" if privileged else "Run unprivileged")
     if args.action == "rollback":
-        require(target.stock.is_file(), "Missing original module")
-        target.rollback()
-        recovery.selected(recovery.stock)
+        require(all(target.stock(name).is_file() for name in PAIR), "Missing stock modules")
+        target.publish(None, recovery)
         stock_check(target)
-        print("Stock selection restored. Reboot to change the loaded module.")
+        print("Stock selection restored. Reboot to change the loaded modules.")
         return
     stock_check(target)
     stock_check(recovery)
-    recovery.selected(recovery.stock)
+    recovery.selected(())
     require(os.uname().release == target.kernel, "Run from the target kernel")
+    prior = target.layout()
+    target.selected(prior)
+    for name in prior:
+        module = target.directory / (name + ".ko")
+        require(field(module, "sig_key") == field(target.stock(name), "sig_key"),
+                f"Unexpected existing {name} signature")
     if args.action == "verify":
-        target.installed()
-        validate(target.module, target)
-        live = Path("/sys/module/nvidia_drm")
-        note = (live / "notes/.note.gnu.build-id").read_bytes()
-        require(len(note) > 16 and note in target.module.read_bytes(),
-                "Loaded module build ID differs from staged module")
-        for name in ("srcversion", "version"):
-            require((live / name).read_text().strip() == field(target.module, name),
-                    f"Loaded module differs in {name}")
-        require((live / "parameters/vblank").read_text().strip() == "Y", "Vblank disabled")
-        print("Patched module loaded with vblank enabled. Physical qualification pending.")
+        verify(target)
         return
-    if args.action == "replace" or (args.action == "rehearse" and target.module.exists()):
-        target.installed()
-        validate(target.module, target)
-        require(field(target.module, "sig_key") == field(target.stock, "sig_key"),
-                "Unexpected existing signing certificate")
-    else:
-        target.selected(target.stock)
-    require(args.module and args.sha256, "Supply --module and --sha256")
+    require(args.action == "rehearse" or bool(prior) == (args.action == "replace"),
+            "Use stage on stock or replace on an existing Nucleus overlay")
+    require(args.build and args.sha256, "Supply --build and --sha256 MODESET DRM")
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        candidate = tmp / "nvidia-drm.ko"
-        shutil.copyfile(args.module, candidate)
-        require(hashlib.sha256(candidate.read_bytes()).hexdigest() == args.sha256,
-                "Candidate digest mismatch")
-        require(not field(candidate, "signer"), "Expected an unsigned candidate")
+        candidate = tmp / "candidate"
+        candidate.mkdir()
+        for name, digest in zip(PAIR, args.sha256, strict=True):
+            module = candidate / (name + ".ko")
+            shutil.copyfile(args.build / module.name, module)
+            require(hashlib.sha256(module.read_bytes()).hexdigest() == digest,
+                    f"{name} digest mismatch")
+            require(not field(module, "signer"), "Expected an unsigned candidate")
         validate(candidate, target)
         check_certificate(tmp, target)
         if args.action == "rehearse":
             rehearse(tmp, candidate, target, recovery)
-        else:
-            sign(candidate, target, MOK / "MOK.priv", MOK / "MOK.der")
-            require(field(candidate, "sig_key") == field(target.stock, "sig_key"),
-                    "Unexpected signing certificate")
-            if args.action == "replace":
-                target.replace(candidate, recovery)
-            else:
-                target.activate(candidate, recovery)
-            print("Staged for next boot. Running modules unchanged.")
+            return
+        for name in PAIR:
+            module = candidate / (name + ".ko")
+            sign(module, target, MOK / "MOK.priv", MOK / "MOK.der")
+            require(field(module, "sig_key") == field(target.stock(name), "sig_key"),
+                    f"Unexpected {name} signing certificate")
+        target.publish(candidate, recovery)
+        print("Both modules staged for next boot. Running modules unchanged.")
 
 
 if __name__ == "__main__":
@@ -291,7 +321,6 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=("rehearse", "stage", "replace", "verify", "rollback"))
     parser.add_argument("--kernel", required=True)
     parser.add_argument("--recovery", required=True)
-    parser.add_argument("--module", type=Path)
-    parser.add_argument("--sha256")
-    args = parser.parse_args()
-    main(args)
+    parser.add_argument("--build", type=Path)
+    parser.add_argument("--sha256", nargs=2, metavar=("MODESET", "DRM"))
+    main(parser.parse_args())

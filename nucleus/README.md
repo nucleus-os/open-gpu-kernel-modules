@@ -1,14 +1,14 @@
-# Nucleus NVIDIA DRM qualification
+# Nucleus NVIDIA display qualification
 
 This branch targets the open 620.85.02 stack on Ubuntu 26.10, x86-64,
-7.3.0 generic kernels. The candidate changes only nvidia-drm. Ubuntu owns
-the other modules, firmware, userspace and both stock DKMS installations.
+7.3.0 generic kernels. The candidate pairs nvidia-modeset and nvidia-drm.
+Ubuntu owns the other modules, firmware, userspace and both stock DKMS installations.
 Keep a distinct, bootable stock kernel until physical qualification completes.
 
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The five local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The six local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -18,11 +18,12 @@ no upstream submission recorded.
 | cb25fd8 | Advertise immutable CRTC property `NV_NUCLEUS_VBLANK_CLOCK=1` while vblank is enabled. |
 | 089c289 | Rebuild plane input and tone-mapping tables from current properties on attachment. |
 | 2a0044f | Enable DRM vblank notifications by default in the Nucleus module. |
+| 0ae01e9 | Trace atomic calls, layer submissions and raw NVKMS notifier observations. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the five commits in table order. Compare
-the resulting tree with `git diff --exit-code 2a0044f HEAD -- kernel-open src`.
-CI checks ancestry, the aggregate patch ID and the boundary around DRM.
+start at the base and cherry-pick the six commits in table order. Compare
+the resulting tree with `git diff --exit-code 0ae01e9 HEAD -- kernel-open src`.
+CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
 
 ## Build and rehearse
@@ -44,14 +45,15 @@ identifies the reviewed unsigned bytes. Verify the checkout before using
 the privileged command. A digest alone cannot establish trust in a build.
 
 ```bash
-module=/absolute/path/to/nvidia-drm.ko
-digest=replace_with_printed_sha256
-python3 -I nucleus/driver rehearse --kernel "$target" --recovery "$recovery" --module "$module" --sha256 "$digest"
+build=/absolute/path/to/build.directory
+modeset=replace_with_modeset_sha256
+drm=replace_with_drm_sha256
+python3 -I nucleus/driver rehearse --kernel "$target" --recovery "$recovery" --build "$build" --sha256 "$modeset" "$drm"
 ```
 
 Each build under `nucleus/out/` contains a reproducible source tarball and
-a private DKMS tree. The build adds the target's nvidia-modeset exports as
-`modeset.symvers` after packaging. CI supplies the full build's
+a private DKMS tree. The build adds the target's nvidia core exports as
+`core.symvers` after packaging. CI supplies the full build's
 `kernel-open/Module.symvers` as the second argument instead of reading
 installed DKMS exports. Never run system DKMS install on this package.
 The rehearsal checks installed ABIs and boot images, signs with a throwaway
@@ -62,18 +64,20 @@ root. It cannot exercise Secure Boot enforcement, modesetting or scanout.
 
 The staging command requires the enrolled Ubuntu MOK and its private key
 under `/var/lib/shim-signed/mok/`. It refuses an initramfs containing
-nvidia-drm. It signs a private copy, writes only the target's
-`updates/nucleus/nvidia-drm.ko` and matching rule under `/etc/depmod.d`,
+either display module. It signs private copies, writes the pair under
+`updates/nucleus/` with matching rules under `/etc/depmod.d`,
 and regenerates that kernel's module indexes. Loaded modules remain active.
 The overlay persists until rollback, even when vblank is disabled.
 
 ```bash
-sudo /usr/bin/python3 -I nucleus/driver stage --kernel "$target" --recovery "$recovery" --module "$module" --sha256 "$digest"
+sudo /usr/bin/python3 -I nucleus/driver stage --kernel "$target" --recovery "$recovery" --build "$build" --sha256 "$modeset" "$drm"
 ```
 
 When a signed Nucleus overlay is already selected, use `replace` in place
-of `stage` after rehearsing the new build. It swaps the file atomically
-and restores the previous image if indexing or selection checks fail.
+of `stage` after rehearsing the new build. It swaps the module directory
+atomically and restores the previous layout if indexing or selection
+checks fail. The rule and indexes are separate writes. Keep package
+management and reboot outside this operation.
 After success, rollback still returns to stock. Retain the previous
 unsigned build and digest to reproduce a comparison.
 
@@ -96,6 +100,30 @@ comparison build of Nucleus for the reference run. Record mode, clock
 policy, load, timestamp residuals, zero sequences, counter continuity and
 color state across handoff before changing scheduling. A successful boot
 alone leaves those questions open.
+
+## Notifier experiment
+
+Enable the ftrace event `nucleus/nucleus_display` only for a capture.
+There are no notifier writes, waits or changes to presentation feedback
+in this probe. The KAPI device semaphore protects the observation mapping
+against teardown. Both slots are sampled before callback dispatch.
+
+Group phases by GPU and kernel task in trace order. Atomic ioctl entry
+and return (1 and 2) bracket validation and submission. A real apply (3)
+precedes plane records (4) with head, layer, CRTC, framebuffer and fence
+identity before fence conversion. An arm (5) samples the selected slot
+before submission. Disable (6) advances the index without arming a slot.
+Treat these assignments as provisional until KAPI success (7). Failure
+(8) invalidates the attempt. Test-only calls can end without an apply.
+
+Each callback (9) identifies a head and layer only. Compare both slots
+with the pre-submit observations, preserving each attempt as a separate
+generation. Never pair by the latest slot alone. The two state words
+carry status in bits 31–30 and present count in bits 7–0. The low/high
+words are raw timer halves. Reject disagreement, unstarted or reserved
+status, low word 1, high word 0, unchanged timestamps and ambiguous reuse.
+Even stable values need independent image and clock validation. The
+eight-bit count measures layer presentations, not physical retraces.
 
 ## Color handoff
 

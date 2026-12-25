@@ -16,12 +16,13 @@ jobs:
           persist-credentials: false
       - name: Check the patch series and tools
         run: |
-          shellcheck nucleus/build nucleus/refuse-install
+          shellcheck nucleus/build nucleus/build-display nucleus/refuse-install
           python3 -I nucleus/driver --help
           base=f6913565e860631c94879f463d0f3e0a7e7da9e2
           git merge-base --is-ancestor "$base" HEAD
-          git diff --exit-code "$base" HEAD -- kernel-open ':!kernel-open/nvidia-drm' src
-          git diff "$base" HEAD -- kernel-open | git patch-id --stable | grep '^d9e502cbb1a9a702db120170d9e20ff5eca1bec2 '
+          git diff --exit-code "$base" HEAD -- kernel-open src ':!kernel-open/nvidia-drm' \
+            ':!kernel-open/nvidia-modeset' ':!kernel-open/common/inc/nucleus-display.h' ':!src/nvidia-modeset/kapi'
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^dd2d1783cbbe7fdc239dae46ee01f977e7078961 '
           cc -std=c11 -Wall -Wextra -Werror nucleus/plane-lut-test.c -o "$RUNNER_TEMP/plane-lut-test"
           "$RUNNER_TEMP/plane-lut-test"
       - name: Acquire Ubuntu 26.10 generic headers and tools
@@ -51,6 +52,7 @@ jobs:
             done
             cmp nucleus/out/"$kernel"/build.*/source.tar.gz
             cmp nucleus/out/"$kernel"/build.*/nvidia-drm.ko
+            cmp nucleus/out/"$kernel"/build.*/nvidia-modeset.ko
           '
       - name: Verify the compiled vblank default without loading the module
         run: |
