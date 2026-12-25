@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The eight local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The nine local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -21,12 +21,32 @@ no upstream submission recorded.
 | 0ae01e9 | Trace atomic calls, layer submissions and raw NVKMS notifier observations. |
 | 1a2c474 | Inspect primary slots on existing raster callbacks and the peer before replacement. |
 | f2b3f0b | Move the existing vblank semaphore to line one where blanking allows and record calibration. |
+| ee0b293 | Publish the latest protection level atomically and keep encoder lookup independent of the worker's modeset wait. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the eight commits in table order. Compare
-the resulting tree with `git diff --exit-code f2b3f0b HEAD -- kernel-open src`.
+start at the base and cherry-pick the nine commits in table order. Compare
+the resulting tree with `git diff --exit-code ee0b293 HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Connector events during shutdown
+
+A blocking detach can hold the connection lock while waiting for an
+NVKMS flip. The same NVKMS event thread looks up encoders under the
+mode configuration mutex. A protection worker holding that mutex while
+waiting for the connection lock can prevent the flip from being delivered.
+The worker now relies on the DRM iterator for connector lifetime and the
+connection lock for property updates. Per-connector atomic publication
+coalesces changes until the worker consumes the latest level. A modeset
+or property read observes the level without clearing the pending bit.
+
+Check both orders of publication relative to consumption with
+`nucleus/cp-test.c`. On hardware, overlap protection changes with
+detach and verify the flip callback can run while the worker waits.
+Check the journal for timeouts and empty dequeues even on a successful
+session exit. Verify HDCP enable, failure, loss, reconnect and unload
+separately. This change leaves timeout recovery and flip attribution
+unchanged.
 
 ## Build and rehearse
 

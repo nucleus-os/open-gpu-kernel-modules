@@ -25,7 +25,9 @@ jobs:
             ':!src/nvidia-modeset/src/nvkms-rm.c' ':!src/nvidia-modeset/src/nvkms-evo.c' \
             ':!src/nvidia-modeset/src/nvkms-modeset.c' ':!src/nvidia-modeset/include/nvkms-types.h' \
             ':!src/nvidia-modeset/include/nucleus-raster.h'
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^95c803c69508b5e0995dee95ff7e80e2599f2ba7 '
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^68322488833b0e0d765b07e1be31c140a219d94c '
+          cc -std=c11 -Wall -Wextra -Werror nucleus/cp-test.c -o "$RUNNER_TEMP/cp-test"
+          "$RUNNER_TEMP/cp-test"
           cc -std=c11 -Wall -Wextra -Werror nucleus/raster-test.c -o "$RUNNER_TEMP/raster-test"
           "$RUNNER_TEMP/raster-test"
           cc -std=c11 -Wall -Wextra -Werror nucleus/plane-lut-test.c -o "$RUNNER_TEMP/plane-lut-test"
