@@ -3736,6 +3736,9 @@ static NvBool QueryDpyCRC32(struct NvKmsPerOpen *pOpen,
         if (!nvReadCRC32Evo(pDispEvo, head, &crcOut)) {
             return FALSE;
         }
+        if (crcOut.compositorCrc32->supported) {
+            nvNucleusStartProbe(pDispEvo, head);
+        }
     }
 
     return TRUE;

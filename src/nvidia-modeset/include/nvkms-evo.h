@@ -299,6 +299,8 @@ void nvUnbloatHwModeTimingsEvo(NVHwModeTimingsEvoPtr pTimings, NvU32 factor);
 
 NvBool nvReadCRC32Evo(NVDispEvoPtr pDispEvo, NvU32 head,
                       CRC32NotifierCrcOut *crcOut /* out */);
+void nvNucleusStartProbe(NVDispEvoPtr pDispEvo, NvU32 head);
+void nvNucleusCancelProbe(NVDevEvoPtr pDevEvo);
 
 NvBool nvFreeDevEvo(NVDevEvoPtr pDevEvo);
 NVDevEvoPtr nvAllocDevEvo(const struct NvKmsAllocDeviceRequest *pRequest,

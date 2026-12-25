@@ -53,6 +53,13 @@ TRACE_EVENT(nucleus_display,
         __field(u64, drm_before)
         __field(u64, drm_after)
         __field(u64, drm_stored_ns)
+        __field(u64, drm_previous_ns)
+        __field(u32, drm_first)
+        __field(u32, probe)
+        __field(u32, sample_index)
+        __field(u32, value_a)
+        __field(u32, value_b)
+        __field(u32, value_c)
         __field(u32, state0)
         __field(u32, low0)
         __field(u32, high0)
@@ -90,6 +97,13 @@ TRACE_EVENT(nucleus_display,
         __entry->drm_before = obs->drm_before;
         __entry->drm_after = obs->drm_after;
         __entry->drm_stored_ns = obs->drm_stored_ns;
+        __entry->drm_previous_ns = obs->drm_previous_ns;
+        __entry->drm_first = obs->drm_first;
+        __entry->probe = obs->probe;
+        __entry->sample_index = obs->sample_index;
+        __entry->value_a = obs->value_a;
+        __entry->value_b = obs->value_b;
+        __entry->value_c = obs->value_c;
         __entry->phase = obs->phase;
         __entry->gpu = obs->gpu;
         __entry->head = obs->head;

@@ -8,7 +8,13 @@ enum nucleus_phase {
     NUCLEUS_APPLY, NUCLEUS_PLANE, NUCLEUS_ARM, NUCLEUS_DISABLE,
     NUCLEUS_ACCEPT, NUCLEUS_REJECT, NUCLEUS_CALLBACK,
     NUCLEUS_PEER, NUCLEUS_RASTER, NUCLEUS_DRM_VBLANK,
-    NUCLEUS_CALIBRATION
+    NUCLEUS_CALIBRATION, NUCLEUS_REGISTRATION, NUCLEUS_PROBE_BEGIN,
+    NUCLEUS_PROBE_SAMPLE, NUCLEUS_PROBE_END
+};
+
+enum nucleus_probe {
+    NUCLEUS_CRC = 1, NUCLEUS_RASTER_POSITION, NUCLEUS_POWER_STATS,
+    NUCLEUS_RM_NORMAL, NUCLEUS_RM_LOW
 };
 
 struct nucleus_observation {
@@ -24,6 +30,8 @@ struct nucleus_observation {
     unsigned int drm_pipe, drm_frame_ns, drm_line_ns, drm_counter_mask;
     unsigned int drm_counter_hook, drm_inmodeset;
     unsigned long long drm_offered_ns, drm_before, drm_after, drm_stored_ns;
+    unsigned long long drm_previous_ns;
+    unsigned int drm_first, probe, sample_index, value_a, value_b, value_c;
 };
 
 /* Embedded in the KAPI device. Only the Linux trace provider traverses
@@ -39,5 +47,6 @@ void nvNucleusRevoke(struct nucleus_mapping *map);
 unsigned long long nvNucleusRawNs(void);
 void nvNucleusRaster(struct nucleus_observation *obs);
 int nvNucleusTraceEnabled(void);
+unsigned int nvNucleusTakeProbe(unsigned int gpu);
 void nvNucleusTrace(const struct nucleus_observation *obs, const void *slot);
 #endif

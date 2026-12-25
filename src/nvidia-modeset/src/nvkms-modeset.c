@@ -4358,6 +4358,8 @@ NvBool nvSetDispModeEvo(NVDevEvoPtr pDevEvo,
 
     /* From this point, we should not fail. */
 
+    nvNucleusCancelProbe(pDevEvo);
+
     /*
      * Disable stereo pin during console restore or modeset owner changes.
      */
