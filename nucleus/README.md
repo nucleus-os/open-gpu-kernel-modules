@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The ten local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The eleven local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -23,12 +23,31 @@ no upstream submission recorded.
 | f2b3f0b | Move the existing vblank semaphore to line one where blanking allows and record calibration. |
 | ee0b293 | Publish the latest protection level atomically and keep encoder lookup independent of the worker's modeset wait. |
 | 25f85ad | Fit per-device PTIMER rate, bound projection age and report rejected conversions. |
+| 0664c97 | Trace DRM timing inputs and the outcome of each vblank callback. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the ten commits in table order. Compare
-the resulting tree with `git diff --exit-code 25f85ad HEAD -- kernel-open src`.
+start at the base and cherry-pick the eleven commits in table order. Compare
+the resulting tree with `git diff --exit-code 0664c97 HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## DRM vblank accounting probe
+
+Candidate nine adds phase 12 to the display trace. It leaves the number
+of calls to DRM, vblank references and timestamp conversion unchanged.
+The driver samples the CRTC frame and line durations, counter mask and
+hook, modeset state, offered monotonic time and software count before
+calling DRM. Afterward it records the handler result and a coherent
+count and timestamp pair. The tracepoint runs outside the timestamp lock.
+The two snapshots do not hold the lock across the core call. Exclude
+overlapping modesets, interrupted captures and mismatched core events.
+
+On a single fixed progressive output, compare repeated GPU timers and
+idle gaps to the sequence delta. A handled callback with a nonzero
+offered timestamp, no hardware counter and zero frame duration is a
+candidate for DRM's one-per-interrupt path. Check the actual event and
+stored timestamp. Never infer a hardware count from a callback count.
+Repeat with the checksum fixture, which can delay event delivery.
 
 ## Raster clock qualification
 

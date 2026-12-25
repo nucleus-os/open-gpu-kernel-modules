@@ -17,7 +17,7 @@ mkdir -p "$out"
 work=$(mktemp -d "$out/build.XXXXXXXX")
 echo "Isolated DKMS tree: $work"
 name=nucleus-nvidia-display
-version=620.85.02.nucleus8
+version=620.85.02.nucleus9
 src=$work/src/$name-$version
 mkdir -p "$src" "$work/dkms"
 git archive HEAD Makefile utils.mk version.mk nv-compiler.sh src/common src/nvidia-modeset \
