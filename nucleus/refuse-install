@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "Use the Nucleus per-kernel staging tool. Never replace Ubuntu's DKMS files." >&2
+exit 1

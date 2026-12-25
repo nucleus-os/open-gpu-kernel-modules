@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Build from the committed kernel sources, independent of in-tree Kbuild outputs.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+kernel=${1:-$(uname -r)}
+[[ $kernel =~ ^7\.3\.0-[0-9]+-generic$ && $(uname -m) == x86_64 ]] || {
+    echo "Expected an Ubuntu 7.3 generic x86_64 kernel" >&2; exit 1;
+}
+stock=/var/lib/dkms/nvidia/620.85.02/$kernel/x86_64/module
+symbols=${2:-$stock/Module.symvers}
+[[ -r $symbols && -r /lib/modules/$kernel/build/Module.symvers ]] || {
+    echo "Missing 620.85.02 DKMS symbols or headers for $kernel" >&2; exit 1;
+}
+git diff --quiet HEAD -- kernel-open || { echo "Commit kernel changes first" >&2; exit 1; }
+out=$PWD/nucleus/out/$kernel
+mkdir -p "$out"
+work=$(mktemp -d "$out/build.XXXXXXXX")
+echo "Isolated DKMS tree: $work"
+name=nucleus-nvidia-drm
+version=620.85.02.nucleus1
+src=$work/src/$name-$version
+mkdir -p "$src" "$work/dkms"
+git archive HEAD:kernel-open Kbuild Makefile conftest.sh count-lines.mk \
+    header-presence-tests.mk pahole.sh common nvidia-drm | tar -x -C "$src"
+install -m644 nucleus/dkms.conf "$src/"
+install -m755 nucleus/refuse-install "$src/"
+install -m644 COPYING "$src/"
+# Package only source. Supply per-kernel symbols separately on each build.
+tar --sort=name --mtime="@$(git log -1 --format=%ct -- kernel-open)" \
+    --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
+    -C "$work/src" -cf - "$name-$version" | gzip -n > "$work/source.tar.gz"
+awk '$3 ~ /(^|\/)nvidia-modeset$/ {print}' "$symbols" > "$src/modeset.symvers"
+grep -q 'nvKmsKapiGetFunctionsTable' "$src/modeset.symvers"
+# Never register, sign or install anything in the system DKMS tree.
+try_sign_modules=false dkms build --dkmstree "$work/dkms" --sourcetree "$work/src" \
+    -m "$name" -v "$version" -k "$kernel"
+module=$work/dkms/$name/$version/$kernel/x86_64/module/nvidia-drm.ko
+if [[ -f $module.zst ]]; then
+    zstd -dq "$module.zst" -o "$work/nvidia-drm.ko"
+else
+    cp "$module" "$work/nvidia-drm.ko"
+fi
+cd "$work"
+sha256sum source.tar.gz nvidia-drm.ko
+echo "Candidate: $work/nvidia-drm.ko"
