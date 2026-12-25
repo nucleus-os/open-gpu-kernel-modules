@@ -42,6 +42,16 @@ TRACE_EVENT(nucleus_display,
         __field(u64, clock_error_ns)
         __field(u64, projected_raw_ns)
         __field(u32, clock_state)
+        __field(u32, drm_pipe)
+        __field(u32, drm_frame_ns)
+        __field(u32, drm_line_ns)
+        __field(u32, drm_counter_mask)
+        __field(u32, drm_counter_hook)
+        __field(u32, drm_inmodeset)
+        __field(u64, drm_offered_ns)
+        __field(u64, drm_before)
+        __field(u64, drm_after)
+        __field(u64, drm_stored_ns)
         __field(u32, state0)
         __field(u32, low0)
         __field(u32, high0)
@@ -68,6 +78,16 @@ TRACE_EVENT(nucleus_display,
         __entry->clock_error_ns = obs->clock_error_ns;
         __entry->projected_raw_ns = obs->projected_raw_ns;
         __entry->clock_state = obs->clock_state;
+        __entry->drm_pipe = obs->drm_pipe;
+        __entry->drm_frame_ns = obs->drm_frame_ns;
+        __entry->drm_line_ns = obs->drm_line_ns;
+        __entry->drm_counter_mask = obs->drm_counter_mask;
+        __entry->drm_counter_hook = obs->drm_counter_hook;
+        __entry->drm_inmodeset = obs->drm_inmodeset;
+        __entry->drm_offered_ns = obs->drm_offered_ns;
+        __entry->drm_before = obs->drm_before;
+        __entry->drm_after = obs->drm_after;
+        __entry->drm_stored_ns = obs->drm_stored_ns;
         __entry->phase = obs->phase;
         __entry->gpu = obs->gpu;
         __entry->head = obs->head;

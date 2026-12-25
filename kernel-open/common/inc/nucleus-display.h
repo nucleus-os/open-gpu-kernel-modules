@@ -7,7 +7,7 @@ enum nucleus_phase {
     NUCLEUS_IOCTL_ENTER = 1, NUCLEUS_IOCTL_EXIT,
     NUCLEUS_APPLY, NUCLEUS_PLANE, NUCLEUS_ARM, NUCLEUS_DISABLE,
     NUCLEUS_ACCEPT, NUCLEUS_REJECT, NUCLEUS_CALLBACK,
-    NUCLEUS_PEER, NUCLEUS_RASTER
+    NUCLEUS_PEER, NUCLEUS_RASTER, NUCLEUS_DRM_VBLANK
 };
 
 struct nucleus_observation {
@@ -20,6 +20,9 @@ struct nucleus_observation {
     unsigned long long cal_gpu_ns, cal_cpu_raw_ns, cal_before_ns, cal_after_ns;
     unsigned long long gpu_span_ns, cpu_span_ns, clock_error_ns, projected_raw_ns;
     unsigned int clock_state;
+    unsigned int drm_pipe, drm_frame_ns, drm_line_ns, drm_counter_mask;
+    unsigned int drm_counter_hook, drm_inmodeset;
+    unsigned long long drm_offered_ns, drm_before, drm_after, drm_stored_ns;
 };
 
 /* Embedded in the KAPI device. Only the Linux trace provider traverses
