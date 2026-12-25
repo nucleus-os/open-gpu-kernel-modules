@@ -50,6 +50,8 @@
 #include <drm/drm_color_mgmt.h>
 
 #include <drm/drm_vblank.h>
+#include <linux/timekeeping.h>
+#include <linux/overflow.h>
 
 /**
  * Helper macros for handling both 16-bit (vendor) and 32-bit (colorop) LUT blobs.
@@ -3279,6 +3281,37 @@ failed:
     return ERR_PTR(ret);
 }
 
+#if defined(NV_DRM_CRTC_FUNCS_HAS_GET_VBLANK_TIMESTAMP)
+/*
+ * NVKMS correlates the raster semaphore with osGetPerformanceCounter(),
+ * CLOCK_MONOTONIC_RAW on Linux. DRM timestamps use CLOCK_MONOTONIC.
+ * Sample both at one instant for each callback: the offset slews. Keep
+ * the NVKMS adjustment to first active line, even if it is still ahead
+ * of the interrupt. Zero tells DRM that the timestamp is unavailable.
+ */
+static NvU64 nv_drm_monotonic_vblank_ns(NvU64 raw_ns)
+{
+    struct system_time_snapshot now;
+    s64 offset, result;
+
+    if (!raw_ns || raw_ns > S64_MAX) {
+        return 0;
+    }
+
+    ktime_get_snapshot_id(CLOCK_MONOTONIC, &now);
+    if (!now.valid) {
+        return 0;
+    }
+
+    offset = ktime_to_ns(ktime_sub(now.systime, now.monoraw));
+    if (check_add_overflow((s64)raw_ns, offset, &result) || result <= 0) {
+        return 0;
+    }
+
+    return result;
+}
+#endif
+
 static void nv_drm_crtc_vblank_callback(NvU64 param1, NvU64 param2)
 {
     struct nv_drm_crtc *nv_crtc = (void*)(NvUPtr)param1;
@@ -3289,8 +3322,7 @@ static void nv_drm_crtc_vblank_callback(NvU64 param1, NvU64 param2)
     spin_lock_irqsave(&dev->vblank_time_lock, irqflags);
 
 #if defined(NV_DRM_CRTC_FUNCS_HAS_GET_VBLANK_TIMESTAMP)
-    /* Store the timestamp passed from NvKms */
-    nv_crtc->last_vblank_time = param2;
+    nv_crtc->last_vblank_time = nv_drm_monotonic_vblank_ns(param2);
 #endif
 
     spin_unlock_irqrestore(&dev->vblank_time_lock, irqflags);
