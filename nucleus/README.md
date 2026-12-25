@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The fifteen local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The sixteen local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -28,12 +28,30 @@ no upstream submission recorded.
 | 08967f6 | Observe registration and the previous timestamp. Isolate CRC and RM probes. |
 | d8a66ce | Bracket capture updates and sample counters across a longer idle interval. |
 | 694a57f | Pair NVKMS queued work with dispatch and trace vblank clients and raster programming. |
+| bdec36b | Identify vblank semaphore control openers and separate count updates from requests. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the fifteen commits in table order. Compare
-the resulting tree with `git diff --exit-code 694a57f HEAD -- kernel-open src`.
+start at the base and cherry-pick the sixteen commits in table order. Compare
+the resulting tree with `git diff --exit-code bdec36b HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Candidate thirteen semaphore activity
+
+Repeat the stationary control with the selector zero. Phase 26 carries
+the control serial, opener TGID and client type (0 user, 1 kernel) in
+A, B and C. Serial numbers are module-local and can wrap. Registration
+is device-wide. Other observations identify API head and hardware slot.
+Result 1 registers a control, 2 refreshes only the count, 3 waits for a
+swap interval, 4 releases normally, 5 accelerates by ioctl and 6 removes
+one entry after acceleration. Count each control separately even when
+one ordinary callback services many controls. Expect registration to
+precede tracing for existing desktop clients.
+
+An opener can pass a descriptor or exit. Check process lifetime and
+identity before attributing activity. A count-only update cannot show
+whether a client reads it or plans a GPU-side request. Preserve the
+client's ability to make progress without a new ioctl.
 
 ## Candidate twelve idle work
 
