@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The four local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The five local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -17,10 +17,11 @@ no upstream submission recorded.
 | f451e1b | Report completions before the first interrupt with monotonic software time and sequence zero. |
 | cb25fd8 | Advertise immutable CRTC property `NV_NUCLEUS_VBLANK_CLOCK=1` while vblank is enabled. |
 | 089c289 | Rebuild plane input and tone-mapping tables from current properties on attachment. |
+| 2a0044f | Enable DRM vblank notifications by default in the Nucleus module. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the four commits in table order. Compare
-the resulting tree with `git diff --exit-code 089c289 HEAD -- kernel-open src`.
+start at the base and cherry-pick the five commits in table order. Compare
+the resulting tree with `git diff --exit-code 2a0044f HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the boundary around DRM.
 Review that ID whenever the series changes.
 
@@ -76,10 +77,14 @@ and restores the previous image if indexing or selection checks fail.
 After success, rollback still returns to stock. Retain the previous
 unsigned build and digest to reproduce a comparison.
 
-Save work before rebooting. In GRUB select the target, press **e**, append
-`nvidia-drm.vblank=1` to the Linux command line for this boot and boot
-with **Ctrl-X**. From the checkout, substitute the original kernel releases
-for the example pair after reboot.
+Save work and boot the target normally. The Nucleus module enables
+vblank by default. Leave GRUB and system modprobe configuration unchanged
+so the stock recovery kernel keeps its own defaults. For a negative
+admission test, add `nvidia-drm.vblank=0` to the target's command line
+for one boot. Nucleus should refuse NVIDIA scanout for that boot.
+
+After a normal boot, verify the loaded module from the checkout using
+the original target and recovery releases.
 
 ```bash
 python3 -I nucleus/driver verify --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
