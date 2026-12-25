@@ -5372,8 +5372,12 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
     NvU64 rgHwTimestamp = 0;
     struct NucleusClock *clock = &pDevEvo->rasterClock;
     struct NucleusProjection projection;
+    struct NucleusRasterPoint *last = &pDispEvo->rasterPoint[apiHead];
+    const struct NucleusRasterPoint prev = *last;
     NvU64 adjustedTimestamp = 0;
 
+    /* A missing or untraced sample invalidates this diagnostic interval. */
+    *last = (struct NucleusRasterPoint){0};
     if (head == NV_INVALID_HEAD) {
         return 0;
     }
@@ -5427,6 +5431,16 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
             .clock_error_ns = projection.error, .projected_raw_ns = projection.raw,
             .clock_state = projection.state,
         };
+        if (!pApiHeadState->vrr.active && !t->doubleScan && !t->hdmi3D &&
+            projection.state != NUCLEUS_CLOCK_DISCONTINUITY) {
+            *last = prev;
+            obs.raster_periods = nucleusRasterPeriods(last,
+                (struct NucleusRasterPoint){
+                    .timer = rgHwTimestamp, .hz = t->pixelClockHz,
+                    .ht = t->rasterSize.x, .vt = t->rasterSize.y,
+                    .head = head, .line = obs.trigger_line
+                });
+        }
         nvNucleusRaster(&obs);
     }
 

@@ -36,6 +36,7 @@ struct nucleus_observation {
     int result;
     unsigned long long fence_context, fence_seqno;
     unsigned long long raster_timer, active_raw_ns;
+    unsigned int raster_periods;
     unsigned int trigger_line, blank_start, blank_end, htotal, vtotal;
     unsigned long long pixel_hz, to_active_ns;
     unsigned long long cal_gpu_ns, cal_cpu_raw_ns, cal_before_ns, cal_after_ns;

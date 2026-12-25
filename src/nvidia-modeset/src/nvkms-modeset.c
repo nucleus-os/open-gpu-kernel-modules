@@ -3280,6 +3280,7 @@ static void DisableVBlankRgSemaphoreInterruptsForModeset(const NVDevEvoRec *pDev
         NVEvoUpdateState updateState = { };
 
         for (NvU32 apiHead = 0; apiHead < pDevEvo->numApiHeads; apiHead++) {
+            pDispEvo->rasterPoint[apiHead] = (struct NucleusRasterPoint){0};
             DisableVBlankRgSemaphoreInterrupt(pDispEvo, apiHead, &updateState);
         }
 

@@ -5641,6 +5641,11 @@ void nvFreeCoreChannelEvo(NVDevEvoPtr pDevEvo)
     NvU32 head;
 
     /* Core teardown (including suspend) ends this clock epoch. */
+    FOR_ALL_EVO_DISPLAYS(pDispEvo, dispIndex, pDevEvo) {
+        for (head = 0; head < pDevEvo->numApiHeads; head++) {
+            pDispEvo->rasterPoint[head] = (struct NucleusRasterPoint){0};
+        }
+    }
     nvNucleusCancelSilent(pDevEvo);
     nvNucleusCancelProbe(pDevEvo);
     nvStopGpuCpuTimeDiffRefreshTimer(pDevEvo);

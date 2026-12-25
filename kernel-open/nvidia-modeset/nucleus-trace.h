@@ -24,6 +24,7 @@ TRACE_EVENT(nucleus_display,
         __field(u64, fence_context)
         __field(u64, fence_seqno)
         __field(u64, raster_timer)
+        __field(u32, raster_periods)
         __field(u64, active_raw_ns)
         __field(u64, sample_raw_ns)
         __field(u32, trigger_line)
@@ -116,6 +117,7 @@ TRACE_EVENT(nucleus_display,
         __entry->fence_context = obs->fence_context;
         __entry->fence_seqno = obs->fence_seqno;
         __entry->raster_timer = obs->raster_timer;
+        __entry->raster_periods = obs->raster_periods;
         __entry->active_raw_ns = obs->active_raw_ns;
         __entry->state0 = words[0];
         __entry->low0 = words[1];
@@ -127,7 +129,7 @@ TRACE_EVENT(nucleus_display,
     TP_printk("phase=%u gpu=%u head=%u layer=%u slot=%u fb=%u result=%d "
               "mono=%llu raw=%llu timer=%llu frame=%u before=%llu after=%llu "
               "prev=%llu offered=%llu stored=%llu first=%u hz=%llu ht=%u vt=%u "
-              "a=%u b=%u c=%u lo=%u hi=%u lo2=%u hi2=%u",
+              "a=%u b=%u c=%u lo=%u hi=%u lo2=%u hi2=%u periods=%u",
               __entry->phase, __entry->gpu, __entry->head, __entry->layer,
               __entry->slot, __entry->fb, __entry->result,
               __entry->mono_ns, __entry->sample_raw_ns, __entry->raster_timer,
@@ -135,7 +137,8 @@ TRACE_EVENT(nucleus_display,
               __entry->drm_previous_ns, __entry->drm_offered_ns,
               __entry->drm_stored_ns, __entry->drm_first, __entry->pixel_hz,
               __entry->htotal, __entry->vtotal, __entry->value_a, __entry->value_b,
-              __entry->value_c, __entry->low0, __entry->high0, __entry->low1, __entry->high1)
+              __entry->value_c, __entry->low0, __entry->high0, __entry->low1, __entry->high1,
+              __entry->raster_periods)
 );
 #endif
 

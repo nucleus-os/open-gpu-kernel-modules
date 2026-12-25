@@ -30,6 +30,7 @@ extern "C" {
 
 #include "nvidia-modeset-os-interface.h"
 #include "nucleus-clock.h"
+#include "nucleus-raster.h"
 
 #include "nvctassert.h"
 #include "nv_list.h"
@@ -2110,6 +2111,7 @@ typedef struct _NVDispEvoRec {
     NVDispHeadStateEvoRec headState[NVKMS_MAX_HEADS_PER_DISP];
     NVDispApiHeadStateEvoRec apiHeadState[NVKMS_MAX_HEADS_PER_DISP];
     NVDispVblankApiHeadState vblankApiHeadState[NVKMS_MAX_HEADS_PER_DISP];
+    struct NucleusRasterPoint rasterPoint[NVKMS_MAX_HEADS_PER_DISP];
 
     NVDpyIdList vbiosDpyConfig[NVKMS_MAX_HEADS_PER_DISP];
 
