@@ -1963,6 +1963,65 @@ void nvNucleusTrace(const struct nucleus_observation *obs, const void *slot)
 }
 EXPORT_SYMBOL_GPL(nvNucleusTrace);
 
+/* No driver calls, waits or allocations under this lock. Revoke drains
+ * any raster reader before KAPI tears down the CPU mapping. */
+static DEFINE_SPINLOCK(nucleus_mapping_lock);
+static struct nucleus_mapping *nucleus_mappings;
+
+void nvNucleusPublish(struct nucleus_mapping *map)
+{
+    unsigned long flags;
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    map->next = nucleus_mappings;
+    nucleus_mappings = map;
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+}
+
+void nvNucleusRevoke(struct nucleus_mapping *map)
+{
+    struct nucleus_mapping **link;
+    unsigned long flags;
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    for (link = &nucleus_mappings; *link; link = &(*link)->next) {
+        if (*link == map) {
+            *link = map->next;
+            map->next = NULL;
+            break;
+        }
+    }
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+}
+
+void nvNucleusRaster(unsigned int gpu, unsigned int head,
+                     unsigned long long timer, unsigned long long active)
+{
+    struct nucleus_observation obs = {
+        .phase = NUCLEUS_RASTER, .gpu = gpu, .head = head,
+        .raster_timer = timer, .active_raw_ns = active,
+    };
+    struct nucleus_mapping *map, *match = NULL;
+    unsigned long flags;
+
+    if (!trace_nucleus_display_enabled())
+        return;
+
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    for (map = nucleus_mappings; map; map = map->next) {
+        if (map->gpu != gpu || head >= map->heads)
+            continue;
+        if (match)
+            goto out; /* Ambiguous owner during transition. */
+        match = map;
+    }
+    if (match) {
+        const unsigned char *base = match->primary + head * match->head_stride;
+        for (obs.slot = 0; obs.slot < 2; obs.slot++)
+            nvNucleusTrace(&obs, base + obs.slot * match->slot_stride);
+    }
+out:
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+}
+
 NvBool nvKmsKapiGetFunctionsTable
 (
     struct NvKmsKapiFunctionsTable *funcsTable

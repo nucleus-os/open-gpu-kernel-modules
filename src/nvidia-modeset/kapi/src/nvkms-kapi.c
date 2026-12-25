@@ -37,7 +37,6 @@
 #include "nvkms-kapi-private.h"
 #include "nvkms-kapi-internal.h"
 #include "nvkms-kapi-notifiers.h"
-#include "../../../../kernel-open/common/inc/nucleus-display.h"
 
 #include "nv_smg.h"
 
@@ -403,6 +402,7 @@ failed:
  */
 static void KmsFreeDevice(struct NvKmsKapiDevice *device)
 {
+    nvNucleusRevoke(&device->rasterMapping);
     if (device->pSema != NULL) {
         nvkms_sema_down(device->pSema);
         device->traceNotifier = NULL;
@@ -597,6 +597,17 @@ static NvBool KmsAllocateDevice(struct NvKmsKapiDevice *device)
     nvkms_sema_down(device->pSema);
     device->traceNotifier = device->notifier.pLinearAddress;
     nvkms_sema_up(device->pSema);
+
+    ct_assert(NVKMS_MAIN_LAYER == 0);
+    ct_assert(NVKMS_KAPI_MAX_NOTIFERS_PER_LAYER == 2);
+    if (device->traceNotifier && device->numHeads <= NVKMS_KAPI_MAX_HEADS) {
+        device->rasterMapping.primary = device->traceNotifier;
+        device->rasterMapping.gpu = device->gpuId;
+        device->rasterMapping.heads = device->numHeads;
+        device->rasterMapping.head_stride = NVKMS_KAPI_NOTIFIER_OFFSET(1, 0, 0);
+        device->rasterMapping.slot_stride = NVKMS_KAPI_NOTIFIER_SIZE;
+        nvNucleusPublish(&device->rasterMapping);
+    }
 
     /* Allocate semaphore memory in video memory whenever available */
     if (!nvKmsKapiAllocateSemaphores(device, !device->isSOC)) {
@@ -2861,6 +2872,13 @@ static void TraceNotifier(struct NvKmsKapiDevice *device, NvU32 head,
 
     nvkms_sema_down(device->pSema);
     if (device->traceNotifier != NULL) {
+        if (phase == NUCLEUS_ARM || phase == NUCLEUS_DISABLE) {
+            struct nucleus_observation peer = obs;
+            peer.phase = NUCLEUS_PEER;
+            peer.slot = NVKMS_KAPI_DEC_NOTIFIER_INDEX(index);
+            nvNucleusTrace(&peer, device->traceNotifier +
+                           NVKMS_KAPI_NOTIFIER_OFFSET(head, layer, peer.slot));
+        }
         nvNucleusTrace(&obs, phase == NUCLEUS_DISABLE ? NULL :
             device->traceNotifier + NVKMS_KAPI_NOTIFIER_OFFSET(head, layer, index));
     }

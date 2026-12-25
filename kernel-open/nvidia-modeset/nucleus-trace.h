@@ -23,6 +23,8 @@ TRACE_EVENT(nucleus_display,
         __field(int, result)
         __field(u64, fence_context)
         __field(u64, fence_seqno)
+        __field(u64, raster_timer)
+        __field(u64, active_raw_ns)
         __field(u32, state0)
         __field(u32, low0)
         __field(u32, high0)
@@ -43,6 +45,8 @@ TRACE_EVENT(nucleus_display,
         __entry->result = obs->result;
         __entry->fence_context = obs->fence_context;
         __entry->fence_seqno = obs->fence_seqno;
+        __entry->raster_timer = obs->raster_timer;
+        __entry->active_raw_ns = obs->active_raw_ns;
         __entry->state0 = words[0];
         __entry->low0 = words[1];
         __entry->high0 = words[2];

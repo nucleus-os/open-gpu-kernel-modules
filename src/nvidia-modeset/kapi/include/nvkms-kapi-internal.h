@@ -28,6 +28,7 @@
 
 
 #include "unix_rm_handle.h"
+#include "../../../../kernel-open/common/inc/nucleus-display.h"
 
 #include "nvkms-utils.h"
 #include "nvkms-kapi-private.h"
@@ -147,6 +148,7 @@ struct NvKmsKapiDevice {
     struct NvKmsKapiNisoSurface notifier;
     /* Protected by pSema. Revoked before notifier memory is unmapped. */
     const NvU8 *traceNotifier;
+    struct nucleus_mapping rasterMapping;
     struct NvKmsKapiNisoSurface semaphore;
 
     NvU32 numDisplaySemaphores;

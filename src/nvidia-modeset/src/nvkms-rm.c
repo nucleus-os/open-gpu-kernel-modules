@@ -27,6 +27,7 @@
 #include "dp/nvdp-timer.h"
 #include "dp/nvdp-device.h"
 #include "nvkms-rm.h"
+#include "../../../kernel-open/common/inc/nucleus-display.h"
 #include "nvkms-rmapi.h"
 #include "g_nvkms-evo-states.h"
 #include "nvkms-event.h"
@@ -5402,6 +5403,13 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
      * which is the first active/visible line, not the RG semaphore trigger line.
      */
     adjustedTimestamp = rgCpuTimestamp + pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs;
+
+    /* Preserve the exact timer used for this deferred callback. Never
+     * enable a raster interrupt or acquire a vblank reference for tracing. */
+    if (nvNucleusTraceEnabled()) {
+        nvNucleusRaster(pDevEvo->pSubDevices[pDispEvo->displayOwner]->gpuId,
+                        apiHead, rgHwTimestamp, adjustedTimestamp);
+    }
 
     return adjustedTimestamp;
 }
