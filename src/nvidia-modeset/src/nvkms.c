@@ -2567,7 +2567,7 @@ static NvBool Flip(struct NvKmsPerOpen *pOpen,
     struct NvKmsPerOpenDev *pOpenDev;
     NVDevEvoPtr pDevEvo = NULL;
     const struct NvKmsFlipRequest *pRequest = &pParams->request;
-    const struct NvKmsFlipRequestOneHead *pFlipHead =
+    struct NvKmsFlipRequestOneHead *pFlipHead =
         nvKmsNvU64ToPointer(pRequest->pFlipHead);
     const NvU32 numFlipHeads = pRequest->numFlipHeads;
 
@@ -2583,6 +2583,12 @@ static NvBool Flip(struct NvKmsPerOpen *pOpen,
         return FALSE;
     }
 
+    /* Only a real kernel flip can consume the timed CRC experiment.
+     * Feed the temporary request through ordinary NVKMS validation. */
+    if (pDevEvo->nucleusProbe && pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE &&
+        pRequest->commit && numFlipHeads == 1) {
+        nvNucleusProbeFlip(pDevEvo, pFlipHead);
+    }
     return nvHsIoctlFlip(pDevEvo, pOpenDev,
                          pFlipHead, numFlipHeads,
                          pRequest->commit,

@@ -23,6 +23,7 @@
 
 #include <nvkms-types.h>
 #include <nvkms-utils.h>
+#include "../../../kernel-open/common/inc/nucleus-display.h"
 
 #include <class/clc57a.h>
 #include <class/clc67a.h>
@@ -66,14 +67,31 @@ static void MoveCursorC5(NVDevEvoPtr pDevEvo, NvU32 head,
     NVC57ADispCursorImmControlPio *pEvoCursorControl =
         pDevEvo->cursorPio[head];
 
+    const NvBool trace = nvNucleusTraceEnabled() && pDevEvo->pSubDevices[0];
+    const NvU64 start = trace ? nvNucleusRawNs() : 0;
+    NvU64 before;
+
     WaitForFreeSpace(pDevEvo, pEvoCursorControl);
     pEvoCursorControl->SetCursorHotSpotPointOut[0] =
             DRF_NUM(C57A, _SET_CURSOR_HOT_SPOT_POINT_OUT, _X, x) |
             DRF_NUM(C57A, _SET_CURSOR_HOT_SPOT_POINT_OUT, _Y, y);
 
     WaitForFreeSpace(pDevEvo, pEvoCursorControl);
+    before = trace ? nvNucleusRawNs() : 0;
     pEvoCursorControl->Update =
             DRF_DEF(C57A, _UPDATE, _FLIP_LOCK_PIN, _LOCK_PIN_NONE);
+    if (trace) {
+        /* Bracket the CPU store, without flushing posted writes or
+         * claiming that the display engine has consumed the update. */
+        const NvU64 after = nvNucleusRawNs();
+        struct nucleus_observation obs = {
+            .phase = NUCLEUS_CURSOR_WRITE, .head = head,
+            .gpu = pDevEvo->pSubDevices[0]->gpuId,
+            .cal_cpu_raw_ns = start, .cal_before_ns = before, .cal_after_ns = after,
+            .value_a = (NvU16)x, .value_b = (NvU16)y,
+        };
+        nvNucleusTrace(&obs, NULL);
+    }
 }
 
 static void ReleaseElvC5(NVDevEvoPtr pDevEvo, NvU32 head)

@@ -2,6 +2,13 @@
 #ifndef NUCLEUS_NOTIFIER_H
 #define NUCLEUS_NOTIFIER_H
 
+/* Diagnostic only. Never accept a caller-supplied GPU deadline. */
+static inline unsigned long long nucleusProbeThreshold(unsigned long long gpu)
+{
+    const unsigned long long delay = 12000000ULL;
+    return gpu && gpu <= ~0ULL - delay ? gpu + delay : 0;
+}
+
 /* Shadow ABI 1. Require a fresh start in this raster's blanking
  * interval. A delayed read of an older start cannot date this image. */
 enum nucleus_status {

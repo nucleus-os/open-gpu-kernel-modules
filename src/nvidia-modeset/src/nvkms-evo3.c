@@ -34,6 +34,7 @@
 #include "nvkms-evo.h"
 #include "nvkms-evo1.h"
 #include "nvkms-evo3.h"
+#include "../../../kernel-open/common/inc/nucleus-display.h"
 #include "nvkms-prealloc.h"
 #include "nv-float.h"
 #include "nvkms-dpy.h"
@@ -3969,6 +3970,13 @@ EvoFlipC3Common(NVDevEvoPtr pDevEvo,
     nvDmaSetStartEvoMethod(pChannel, NVC37E_SET_UPDATE_TIMESTAMP_LO, 2);
     nvDmaSetEvoMethodData(pChannel, NvU64_LO32(pHwState->timeStamp));
     nvDmaSetEvoMethodData(pChannel, NvU64_HI32(pHwState->timeStamp));
+    if (pDevEvo->nucleusProbe && nvNucleusTraceEnabled()) {
+        struct nucleus_observation obs = {
+            .phase = NUCLEUS_WINDOW, .gpu = pDevEvo->pSubDevices[0]->gpuId,
+            .layer_timer = pHwState->timeStamp, .value_a = presentControl,
+        };
+        nvNucleusTrace(&obs, NULL);
+    }
 
     return TRUE;
 }

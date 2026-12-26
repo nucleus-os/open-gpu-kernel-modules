@@ -1982,7 +1982,8 @@ unsigned int nvNucleusTakeProbe(unsigned int gpu)
     unsigned long request = READ_ONCE(nucleus_probe);
     unsigned int kind = request & 255;
 
-    if ((request >> 8) != gpu || kind < NUCLEUS_CRC || kind > NUCLEUS_RM_LOW ||
+    if ((request >> 8) != gpu || kind < NUCLEUS_CRC ||
+        (kind > NUCLEUS_RM_LOW && kind != NUCLEUS_TIMED_CRC) ||
         !nvNucleusTraceEnabled())
         return 0;
     return cmpxchg(&nucleus_probe, request, 0UL) == request ? kind : 0;

@@ -9235,6 +9235,7 @@ static void EvoUpdateHeadParams(const NVDispEvoRec *pDispEvo, NvU32 head,
                             NVC37D_NOTIFIER_CRC_CRC_ENTRY0_13)
 struct NucleusProbe {
     NVDispEvoPtr disp;
+    NvBool timed;
     NvU32 displayId;
     NvU32 nextCRC;
     nvkms_timer_handle_t *timer;
@@ -9242,6 +9243,49 @@ struct NucleusProbe {
     struct NvKmsDpyCRC32 *entries;
     struct nucleus_observation obs;
 };
+
+/* Serialized with CRC teardown by the NVKMS lock. Apply a single bounded
+ * PTIMER threshold on the measured fixed-mode path. No deadline survives
+ * this request. Even a failed timer read consumes the attempt. */
+void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request)
+{
+    struct NucleusProbe *probe = dev->nucleusProbe;
+    const NvU32 api = request->head;
+    const NvU32 head = probe->obs.head;
+    NVDispEvoPtr disp = probe->disp;
+    const NVHwModeTimingsEvo *t = &disp->headState[head].timings;
+    struct NvKmsFlipCommonParams *flip = &request->flip;
+    struct nucleus_observation obs;
+    NvU32 i;
+
+    if (!probe->timed || !nvNucleusTraceEnabled() ||
+        disp != dev->pDispEvo[0] || !nvApiHeadIsActive(disp, api) ||
+        disp->apiHeadState[api].hwHeadsMask != NVBIT(head) ||
+        disp->pHsChannel[api] || disp->apiHeadState[api].vrr.active ||
+        flip->allowVrr || t->rasterSize.x != 4400 || t->rasterSize.y != 2250 ||
+        t->pixelClockHz != 1188000000 ||
+        !dev->head[head].layer[NVKMS_MAIN_LAYER] ||
+        dev->head[head].layer[NVKMS_MAIN_LAYER]->caps.validTimeStampBits != 64 ||
+        !flip->layer[NVKMS_MAIN_LAYER].surface.specified ||
+        !flip->layer[NVKMS_MAIN_LAYER].surface.handle[0] ||
+        flip->layer[NVKMS_MAIN_LAYER].tearing || flip->layer[NVKMS_MAIN_LAYER].timeStamp) {
+        return;
+    }
+    for (i = 0; i < ARRAY_LEN(flip->layer); i++) {
+        if (i != NVKMS_MAIN_LAYER && nvIsLayerDirty(flip, i)) {
+            return;
+        }
+    }
+    probe->timed = FALSE;
+    obs = probe->obs;
+    obs.phase = NUCLEUS_THRESHOLD;
+    obs.cal_before_ns = nvNucleusRawNs();
+    obs.cal_gpu_ns = nvRmGetGpuTime(dev);
+    obs.cal_after_ns = nvNucleusRawNs();
+    obs.layer_timer = nucleusProbeThreshold(obs.cal_gpu_ns);
+    flip->layer[NVKMS_MAIN_LAYER].timeStamp = obs.layer_timer;
+    nvNucleusTrace(&obs, NULL);
+}
 
 /* The deferred raster callback and probe teardown hold the NVKMS lock.
  * Never wait on a write or infer that an empty entry means no scanout.
@@ -9412,6 +9456,11 @@ void nvNucleusStartProbe(NVDispEvoPtr disp, NvU32 head)
         return;
     }
     probe->disp = disp;
+    /* Preserve ordinary CRC collection and analysis for the timed run. */
+    if (kind == NUCLEUS_TIMED_CRC) {
+        probe->timed = TRUE;
+        kind = NUCLEUS_CRC;
+    }
     probe->displayId = nvDpyIdToNvU32(connector->displayId);
     probe->obs = (struct nucleus_observation) {
         .phase = NUCLEUS_PROBE_BEGIN, .gpu = gpu, .head = head,

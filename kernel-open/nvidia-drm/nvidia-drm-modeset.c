@@ -441,6 +441,10 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
          * This must be done prior to converting the per-plane fences to
          * semaphore waits below.
          */
+        if (tracing) {
+            obs.phase = NUCLEUS_PREPARE;
+            nvNucleusTrace(&obs, NULL);
+        }
         ret = drm_atomic_helper_prepare_planes(dev, state);
 
         if (ret) {
@@ -619,6 +623,12 @@ int nv_drm_atomic_check(struct drm_device *dev,
     bool cursor_only_commit;
 
     bool infoframe_changed;
+    bool tracing = nvNucleusTraceEnabled();
+    struct nucleus_observation check = {
+        .gpu = to_nv_device(dev)->gpu_info.gpu_id, .phase = NUCLEUS_CHECK,
+    };
+    if (tracing)
+        nvNucleusTrace(&check, NULL);
     for_each_new_crtc_in_state(state, crtc, crtc_state, i) {
 
         /*
@@ -708,6 +718,11 @@ int nv_drm_atomic_check(struct drm_device *dev,
                                              state, false /* commit */);
 
 done:
+    if (tracing) {
+        check.phase = NUCLEUS_CHECKED;
+        check.result = ret;
+        nvNucleusTrace(&check, NULL);
+    }
     return ret;
 }
 
