@@ -2766,6 +2766,26 @@ void nvEvoSetNotifierC3(NVDevEvoRec *pDevEvo,
     }
 }
 
+/* Bracket only the kickoff carrying UPDATE. A posted PUT store does
+ * not timestamp device consumption. Keep interlocked channels distinct. */
+static void KickoffUpdate(NVEvoChannelPtr channel, NvBool core)
+{
+    NVDevEvoPtr dev = channel->pb.pDevEvo;
+    if (dev->nucleusProbe && nvNucleusTraceEnabled()) {
+        struct nucleus_observation obs = {
+            .phase = NUCLEUS_PUT, .gpu = dev->pSubDevices[0]->gpuId,
+            .value_a = core, .value_b = channel->pb.put_offset,
+        };
+        obs.cal_before_ns = nvNucleusRawNs();
+        nvDmaKickoffEvo(channel);
+        obs.cal_after_ns = nvNucleusRawNs();
+        obs.value_c = channel->pb.put_offset;
+        nvNucleusTrace(&obs, NULL);
+    } else {
+        nvDmaKickoffEvo(channel);
+    }
+}
+
 static void UpdateCoreC3(NVEvoChannelPtr pChannel,
                          NVEvoChannelMask interlockChannelMask,
                          NvU32 flipLockPin,
@@ -2804,7 +2824,7 @@ static void UpdateCoreC3(NVEvoChannelPtr pChannel,
     nvDmaSetStartEvoMethod(pChannel, NVC37D_UPDATE, 1);
     nvDmaSetEvoMethodData(pChannel, update);
 
-    nvDmaKickoffEvo(pChannel);
+    KickoffUpdate(pChannel, TRUE);
 }
 
 static void UpdateWindowIMM(NVEvoChannelPtr pChannel,
@@ -2916,7 +2936,7 @@ static void UpdateWindowC3(NVEvoChannelPtr pChannel,
     UpdateWindowIMM(pChannel, winImmChannelMask,
                     winImmInterlockMask, releaseElv);
 
-    nvDmaKickoffEvo(pChannel);
+    KickoffUpdate(pChannel, FALSE);
 }
 
 /*!

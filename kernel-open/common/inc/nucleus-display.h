@@ -16,7 +16,8 @@ enum nucleus_phase {
     NUCLEUS_VBLANK_CLIENTS, NUCLEUS_RG_CLIENTS, NUCLEUS_RG_PROGRAM,
     NUCLEUS_SEM_CONTROL, NUCLEUS_SILENT_SAMPLE, NUCLEUS_LAYER_EVIDENCE,
     NUCLEUS_CRC_PROGRESS, NUCLEUS_CHECK, NUCLEUS_CHECKED,
-    NUCLEUS_PREPARE, NUCLEUS_CURSOR_WRITE, NUCLEUS_THRESHOLD, NUCLEUS_WINDOW
+    NUCLEUS_PREPARE, NUCLEUS_CURSOR_WRITE, NUCLEUS_THRESHOLD, NUCLEUS_WINDOW,
+    NUCLEUS_RELEASE, NUCLEUS_PUT
 };
 
 enum nucleus_sem_action {
@@ -31,7 +32,8 @@ enum nucleus_work_source {
 
 enum nucleus_probe {
     NUCLEUS_CRC = 1, NUCLEUS_RASTER_POSITION, NUCLEUS_POWER_STATS,
-    NUCLEUS_RM_NORMAL, NUCLEUS_RM_LOW, NUCLEUS_SILENT, NUCLEUS_TIMED_CRC
+    NUCLEUS_RM_NORMAL, NUCLEUS_RM_LOW, NUCLEUS_SILENT, NUCLEUS_TIMED_CRC,
+    NUCLEUS_SUBMISSION_CRC
 };
 
 struct nucleus_observation {
@@ -71,7 +73,13 @@ struct nucleus_images {
     struct nucleus_watch *watch[NUCLEUS_HEADS];
 };
 
+struct nucleus_release {
+    unsigned long long id, birth, active, raster;
+    unsigned int tid, lead;
+};
+
 struct nucleus_head {
+    struct nucleus_release release;
     const void *config;
     const void *submitter;
     unsigned long long id;
@@ -99,7 +107,10 @@ void nvNucleusReset(struct nucleus_mapping *map);
 void nvNucleusPublish(struct nucleus_mapping *map);
 void nvNucleusRevoke(struct nucleus_mapping *map);
 unsigned long long nvNucleusRawNs(void);
-unsigned long long nvNucleusPendingPrimary(unsigned int gpu, unsigned int head);
+unsigned long long nvNucleusPendingPrimary(unsigned int gpu, unsigned int head,
+                                           unsigned int lead);
+void nvNucleusCancelRelease(unsigned long long id);
+int nvNucleusRelease(unsigned int gpu, struct nucleus_observation *obs);
 void nvNucleusRaster(struct nucleus_observation *obs);
 void nvNucleusPrimeCRC(unsigned int *first, unsigned int stride, unsigned int count);
 int nvNucleusReadCRC(struct nucleus_observation *obs, const unsigned int *entry);

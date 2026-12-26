@@ -42,6 +42,8 @@
 
 #include "nv_drm_common_ioctl.h"
 #include "nucleus-display.h"
+#include <linux/delay.h>
+#include <linux/uaccess.h>
 
 #if defined(NV_DRM_DRMP_H_PRESENT)
 #include <drm/drmP.h>
@@ -1923,6 +1925,29 @@ static void nv_drm_finish_revoking_objects(struct drm_device *dev,
 #endif
 }
 
+/* Probe 8 only. Sleep before taking DRM or NVKMS locks. The flags are
+ * advisory for this experiment only. DRM validates the actual ioctl.
+ * No caller supplies the delay, and an overrun never rolls forward. */
+static void nucleus_release_atomic(unsigned int gpu, unsigned long arg)
+{
+    struct drm_mode_atomic __user *request = (void __user *)arg;
+    struct nucleus_observation sample = { .phase = NUCLEUS_RELEASE, .gpu = gpu };
+    unsigned int flags, ns;
+
+    if (!nvNucleusRelease(gpu, NULL) || get_user(flags, &request->flags) ||
+        flags != (DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT) ||
+        !nvNucleusRelease(gpu, &sample))
+        return;
+    sample.projected_raw_ns = nucleusReleaseTime(sample.active_raw_ns, sample.value_a);
+    sample.cal_before_ns = ktime_get_raw_ns();
+    ns = nucleusReleaseWait(sample.projected_raw_ns, sample.cal_before_ns);
+    if (ns >= 1000)
+        usleep_range(ns / 1000, ns / 1000 + 2);
+    sample.cal_after_ns = ktime_get_raw_ns();
+    sample.result = ns >= 1000;
+    nvNucleusTrace(&sample, NULL);
+}
+
 /*
  * Wrapper around drm_ioctl to hook in to upstream ioctl.
  *
@@ -1948,6 +1973,7 @@ static long nv_drm_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
             .phase = NUCLEUS_IOCTL_ENTER, .gpu = to_nv_device(dev)->gpu_info.gpu_id,
         };
         nvNucleusTrace(&obs, NULL);
+        nucleus_release_atomic(obs.gpu, arg);
         retcode = drm_ioctl(filp, cmd, arg);
         obs.phase = NUCLEUS_IOCTL_EXIT;
         obs.result = retcode;

@@ -1983,7 +1983,8 @@ unsigned int nvNucleusTakeProbe(unsigned int gpu)
     unsigned int kind = request & 255;
 
     if ((request >> 8) != gpu || kind < NUCLEUS_CRC ||
-        (kind > NUCLEUS_RM_LOW && kind != NUCLEUS_TIMED_CRC) ||
+        (kind > NUCLEUS_RM_LOW && kind != NUCLEUS_TIMED_CRC &&
+         kind != NUCLEUS_SUBMISSION_CRC) ||
         !nvNucleusTraceEnabled())
         return 0;
     return cmpxchg(&nucleus_probe, request, 0UL) == request ? kind : 0;
@@ -2232,12 +2233,13 @@ unsigned long long nvNucleusRawNs(void)
 
 /* During the synchronous KAPI call, require a unique device and the
  * primary binding made by this apply on the calling task. */
-unsigned long long nvNucleusPendingPrimary(unsigned int gpu, unsigned int head)
+unsigned long long nvNucleusPendingPrimary(unsigned int gpu, unsigned int head,
+                                           unsigned int lead)
 {
     struct nucleus_mapping *map;
     unsigned long flags;
     u64 id = 0;
-    bool found = false;
+    struct nucleus_head *found = NULL;
 
     spin_lock_irqsave(&nucleus_mapping_lock, flags);
     for (map = nucleus_mappings; map; map = map->next) {
@@ -2248,15 +2250,74 @@ unsigned long long nvNucleusPendingPrimary(unsigned int gpu, unsigned int head)
             id = 0;
             break;
         }
-        found = true;
         h = &map->head[head];
+        found = h;
         if (h->submitter == current && h->config && h->fb[0] &&
             ((h->slots[0][0].id == h->id) != (h->slots[0][1].id == h->id)))
             id = h->id;
     }
+    if (id && lead)
+        found->release = (struct nucleus_release){
+            .id = id, .tid = current->pid, .birth = current->start_time, .lead = lead
+        };
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
     return id;
 }
+
+void nvNucleusCancelRelease(unsigned long long id)
+{
+    struct nucleus_mapping *map;
+    unsigned long flags;
+    unsigned int h;
+
+    if (!id)
+        return;
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    for (map = nucleus_mappings; map; map = map->next)
+        for (h = 0; h < map->heads; h++)
+            if (map->head[h].release.id == id)
+                map->head[h].release = (struct nucleus_release){0};
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+}
+
+/* Peek before inspecting ioctl flags. Consume once on the control
+ * submitter only. No pointer or lock escapes into the sleep. */
+int nvNucleusRelease(unsigned int gpu, struct nucleus_observation *obs)
+{
+    struct nucleus_mapping *map;
+    struct nucleus_release *found = NULL;
+    unsigned long flags;
+    unsigned int h;
+    int ready = 0;
+
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    for (map = nucleus_mappings; map; map = map->next) {
+        if (map->gpu != gpu)
+            continue;
+        for (h = 0; h < map->heads; h++) {
+            struct nucleus_release *r = &map->head[h].release;
+            if (!r->active || r->tid != current->pid || r->birth != current->start_time)
+                continue;
+            if (found)
+                goto out;
+            found = r;
+        }
+    }
+    if (found) {
+        ready = 1;
+        if (obs) {
+            obs->apply_id = found->id;
+            obs->raster_timer = found->raster;
+            obs->active_raw_ns = found->active;
+            obs->value_a = found->lead;
+            *found = (struct nucleus_release){0};
+        }
+    }
+out:
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+    return ready;
+}
+EXPORT_SYMBOL_GPL(nvNucleusRelease);
 
 void nvNucleusRaster(struct nucleus_observation *obs)
 {
@@ -2305,6 +2366,13 @@ void nvNucleusRaster(struct nucleus_observation *obs)
                 if (change)
                     nucleusEvidence(match, head, l, s, change, words, obs);
             }
+        }
+        if (starts == 1 && primary && match->head[head].release.id == primary &&
+            obs->qualified_clock && !obs->value_b && obs->htotal == 4400 &&
+            obs->vtotal == 2250 && obs->pixel_hz == 1188000000 &&
+            nucleusInBlank(begun, obs->raster_timer, obs->to_active_ns, 333333)) {
+            match->head[head].release.active = obs->active_raw_ns;
+            match->head[head].release.raster = obs->raster_timer;
         }
     }
 out:

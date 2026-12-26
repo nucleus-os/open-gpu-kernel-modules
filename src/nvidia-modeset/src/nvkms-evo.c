@@ -9236,6 +9236,7 @@ static void EvoUpdateHeadParams(const NVDispEvoRec *pDispEvo, NvU32 head,
 struct NucleusProbe {
     NVDispEvoPtr disp;
     NvBool timed;
+    NvBool submission;
     struct nucleus_sweep sweep;
     NvU32 displayId;
     NvU32 nextCRC;
@@ -9258,7 +9259,7 @@ void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request
     struct nucleus_observation obs;
     NvU32 i;
 
-    if (!probe->timed || probe->sweep.next > 2 * NUCLEUS_SWEEP_PAIRS ||
+    if ((!probe->timed && !probe->submission) || probe->sweep.next > 2 * NUCLEUS_SWEEP_PAIRS ||
         !nvNucleusTraceEnabled() ||
         disp != dev->pDispEvo[0] || !nvApiHeadIsActive(disp, api) ||
         disp->apiHeadState[api].hwHeadsMask != NVBIT(head) ||
@@ -9282,9 +9283,18 @@ void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request
     obs.sample_index = probe->sweep.next;
     obs.raster_timer = (obs.sample_index & 1) ? probe->sweep.raster : 0;
     obs.cal_before_ns = nvNucleusRawNs();
-    obs.apply_id = nvNucleusPendingPrimary(obs.gpu, api);
+    if (probe->submission) {
+        obs.probe = NUCLEUS_SUBMISSION_CRC;
+        obs.value_a = nucleusReleaseLead(obs.sample_index);
+        nvNucleusCancelRelease(probe->sweep.control);
+    }
+    obs.apply_id = nvNucleusPendingPrimary(obs.gpu, api,
+                                          probe->submission ? obs.value_a : 0);
     obs.result = nucleusSweepStep(&probe->sweep, obs.apply_id, &obs.layer_timer);
-    if (obs.result == 1) {
+    if (probe->submission) {
+        obs.layer_timer = 0;
+        obs.cal_after_ns = nvNucleusRawNs();
+    } else if (obs.result == 1) {
         struct NucleusProjection p = nucleusProject(&dev->rasterClock,
             obs.layer_timer, obs.cal_before_ns);
         obs.projected_raw_ns = p.raw;
@@ -9295,7 +9305,7 @@ void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request
     } else {
         obs.cal_after_ns = nvNucleusRawNs();
     }
-    if (obs.result == 1)
+    if (probe->timed && obs.result == 1)
         flip->layer[NVKMS_MAIN_LAYER].timeStamp = obs.layer_timer;
     nvNucleusTrace(&obs, NULL);
 }
@@ -9316,7 +9326,7 @@ void nvNucleusSampleCRC(NVDispEvoPtr disp, NvU32 head,
         probe->obs.probe != NUCLEUS_CRC || !raster || !nvNucleusTraceEnabled()) {
         return;
     }
-    if (probe->timed && active && tick->qualified_clock && !tick->value_b &&
+    if ((probe->timed || probe->submission) && active && tick->qualified_clock && !tick->value_b &&
         tick->htotal == 4400 && tick->vtotal == 2250 && tick->pixel_hz == 1188000000 &&
         nucleusInBlank(tick->layer_timer, raster, tick->to_active_ns, 333333))
         nucleusSweepRaster(&probe->sweep, tick->apply_id, raster);
@@ -9398,6 +9408,8 @@ static void EndNucleusProbe(NVDevEvoPtr dev, NvBool completed)
         return;
     }
     dev->nucleusProbe = NULL;
+    if (probe->submission)
+        nvNucleusCancelRelease(probe->sweep.control);
     nvkms_free_timer(probe->timer);
     obs = probe->obs;
     if (obs.probe == NUCLEUS_CRC) {
@@ -9475,8 +9487,9 @@ void nvNucleusStartProbe(NVDispEvoPtr disp, NvU32 head)
     }
     probe->disp = disp;
     /* Preserve ordinary CRC collection and analysis for the timed run. */
-    if (kind == NUCLEUS_TIMED_CRC) {
-        probe->timed = TRUE;
+    if (kind == NUCLEUS_TIMED_CRC || kind == NUCLEUS_SUBMISSION_CRC) {
+        probe->timed = kind == NUCLEUS_TIMED_CRC;
+        probe->submission = kind == NUCLEUS_SUBMISSION_CRC;
         kind = NUCLEUS_CRC;
     }
     probe->displayId = nvDpyIdToNvU32(connector->displayId);

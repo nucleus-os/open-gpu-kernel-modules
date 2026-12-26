@@ -2,10 +2,36 @@
 #ifndef NUCLEUS_NOTIFIER_H
 #define NUCLEUS_NOTIFIER_H
 
-/* Probe 7 only. Alternate controls with a sweep around the measured
+/* Alternate controls with a sweep around the measured
  * BEGUN phase (21,344-21,376 ns before the line-one semaphore).
  * Never derive the target from the arrival of the tested flip. */
 #define NUCLEUS_SWEEP_PAIRS 18U
+
+/* Probe 8 schedules entry to DRM, never a hardware threshold. Use the
+ * second following active line so the render fence can signal first.
+ * The measured PUT bracket, not the requested lead, dates submission. */
+static inline unsigned int nucleusReleaseLead(unsigned int step)
+{
+    static const unsigned int us[] = {900, 250, 600, 300, 500, 350, 450, 375, 400};
+    if ((step & 1) || step >= 2 * NUCLEUS_SWEEP_PAIRS)
+        return 0;
+    return us[(step / 2) % 9] * 1000;
+}
+
+static inline unsigned long long nucleusReleaseTime(unsigned long long active,
+                                                   unsigned int lead)
+{
+    if (!active || !lead || lead >= 16666667 || active > ~0ULL - 16666667)
+        return 0;
+    return active + 16666667 - lead;
+}
+
+static inline unsigned int nucleusReleaseWait(unsigned long long target,
+                                           unsigned long long now)
+{
+    return target > now && target - now <= 17000000 ? target - now : 0;
+}
+
 struct nucleus_sweep {
     unsigned int next;
     unsigned long long control, raster;
