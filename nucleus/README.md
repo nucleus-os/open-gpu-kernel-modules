@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-one local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-two local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -34,12 +34,32 @@ no upstream submission recorded.
 | 966cb9c | Bind accepted layer images to fresh per-slot hardware start observations. |
 | b70255a | Observe live compositor CRC entries during an armed C3 capture. |
 | 480c4a8 | Deliver a separate primary image event to requesting atomic clients. |
+| 6f4e55e | Bound the selected RM clock interval independently of control overhead. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
 start at the base and cherry-pick the commits in table order. Compare
-the resulting tree with `git diff --exit-code 480c4a8 HEAD -- kernel-open src`.
+the resulting tree with `git diff --exit-code 6f4e55e HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Candidate twenty clock aperture
+
+The CPU PLATFORM_API path in [RM](../src/nvidia/src/kernel/gpu/subdevice/subdevice_ctrl_timer_kernel.c)
+returns one GPU read bracketed by the closest two of four consecutive
+raw CPU timestamps. It reports their integer midpoint rounded down.
+For an outer query from B to A with returned midpoint M, the selected
+interval width cannot exceed the smallest of `floor((A-B)/3)`,
+`2*(M-B)+1` and `2*(A-M)`. Round half this bound up for the radius.
+The first bound follows from the three adjacent intervals. The others
+bound each half using the position of the midpoint. This is an upper
+bound, not a measurement of the chosen interval.
+
+Verify those semantics and the [raw clock source](../src/nvidia/arch/nvalloc/unix/src/os.c)
+before changing RM versions. This applies only to local CPU correlation.
+Keep tracing the outer timestamps so the bound can be checked independently.
+Check phase 13 decisions and phase 11 projection errors after idle. Reject
+unbracketed samples, outer calls lasting 100 ms or longer and selected
+interval bounds over 100 µs. No retry or timer change is required.
 
 ## Candidate nineteen image event
 
@@ -342,7 +362,8 @@ while retaining a separate baseline. The active refresh timer requests
 two seconds during acquisition and ten seconds while tracking. Releasing
 the core channel clears history, including on suspend. Timer regressions,
 inconsistent rates or more than 30 seconds since the baseline restart
-acquisition. Failed queries and windows wider than 100 µs clear the fit.
+acquisition. Failed queries and rejected [clock apertures](#candidate-twenty-clock-aperture)
+clear the fit.
 
 These are experimental guards. The maximum skew is 500 ppm plus sample
 uncertainty. The projected error includes the current anchor radius,
