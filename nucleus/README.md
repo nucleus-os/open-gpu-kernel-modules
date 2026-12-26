@@ -7,7 +7,9 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 
 ## Implementation series
 
-**Implementation Candidate 2** uses `620.85.02.nucleus23`. Candidate 1
+**Implementation Candidate 3** uses `620.85.02.nucleus24`. Candidate 2
+(`d1dba0b`, `620.85.02.nucleus23`) matched the accepted primary start
+and removed the synchronous per-flip RM query. Candidate 1
 (`a9cdebb`, `620.85.02.nucleus22`) matched 12 programmed thresholds
 but assigned one stale reference when a control missed a refresh.
 Keep Research Candidate 21, revision `1fa990c`, package
@@ -340,6 +342,7 @@ skipped fixture can leave the request armed. Clear it before any other run.
 | 4 | RM vblank count without the low latency hint |
 | 5 | RM vblank count with the low latency hint |
 | 7 | Probe 1 with the bounded primary threshold sweep, reported as CRC |
+| 8 | Probe 1 with controlled submission times and no hardware threshold |
 
 Phase 15 begins one device experiment. Phase 17 ends it with sample
 count and result (0 completed, -1 invalidated, -2 setup failure).
@@ -416,6 +419,33 @@ the window timer in `layer_timer` and present control in value A.
 Verify bit 8 and the timer clear on every untimed flip. Reject missing
 or inconsistent steps. Check layer starts, fence timing and CRC
 transitions independently. No callback predicts an actual latch.
+
+### Ready primary submission
+
+Probe 8 uses the same 37 eligible primary flips and fixed mode as
+probe 7. Use a stationary cursor and no competing outputs or clients.
+Phase 34 carries probe 8, the current apply ID and the zero-based step.
+Even controls through step 34 set the lead in value A. Only a fresh
+calibrated BEGUN on that binding can supply the reference. Step 36
+ends the sequence. All windows must have a zero timer and bit 8 clear.
+
+The same submitting task's next nonblocking atomic page flip consumes
+one release before DRM takes locks. A test-only request cannot consume
+it. The wait aims 900, 250, 600, 300, 500, 350, 450, 375 and 400 µs
+before the second following active line, then repeats. Never roll an
+expired release forward. The requested sleep is bounded to 17 ms.
+The scheduler can return later. The next eligible flip, teardown or
+mapping reset clears unconsumed state. A consumed wait holds only
+copied scalar values. Reject unrelated commits or configuration changes.
+
+Phase 36 carries the control ID, raster and active raw time, requested
+lead, projected release, raw wait bracket and whether a sleep was
+requested. Phase 37 brackets the UPDATE kickoff on the window (A=0)
+or core (A=1), with old and new PUT offsets in B and C. Compare the
+last posted CPU write to the observed target raster in raw time. Include
+calibration error and bracket width. A posted store does not establish
+device consumption. Require independent CRC alignment before drawing
+any conclusion about the image.
 
 ## Idle and retrace continuity
 

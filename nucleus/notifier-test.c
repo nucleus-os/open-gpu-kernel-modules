@@ -2,6 +2,28 @@
 #include <assert.h>
 #include "../kernel-open/common/inc/nucleus-notifier.h"
 
+static void releaseSweep(void)
+{
+    const unsigned int leads[] = {900, 250, 600, 300, 500, 350, 450, 375, 400};
+    const unsigned long long active = 1ULL << 44;
+    unsigned int i;
+    for (i = 0; i < 18; i++) {
+        unsigned int lead = nucleusReleaseLead(2 * i);
+        unsigned long long target = nucleusReleaseTime(active, lead);
+        assert(lead == leads[i % 9] * 1000);
+        assert(!nucleusReleaseLead(2 * i + 1));
+        assert(target + lead == active + 16666667);
+        assert(nucleusReleaseWait(target, active) == 16666667 - lead);
+        assert(!nucleusReleaseWait(target, target + 1));
+        assert(!nucleusReleaseWait(target, target));
+        assert(!nucleusReleaseWait(target, target - 17000001));
+    }
+    assert(!nucleusReleaseLead(36));
+    assert(!nucleusReleaseTime(active, 0));
+    assert(!nucleusReleaseTime(0, 500000));
+    assert(!nucleusReleaseTime(~0ULL - 1, 500000));
+}
+
 static void sweep(void)
 {
     struct nucleus_sweep s = {0};
@@ -55,6 +77,7 @@ int main(void)
     unsigned int i;
 
     sweep();
+    releaseSweep();
 
     assert(nucleusInBlank(978624, 1000000, 299943, 333333));
     assert(!nucleusInBlank(966610, 1000000, 299943, 333333));
