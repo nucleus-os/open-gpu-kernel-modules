@@ -7,7 +7,19 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 
 ## Implementation series
 
-**Implementation Candidate 4** uses `620.85.02.nucleus25`. The paired
+**Implementation Candidate 5** uses `620.85.02.nucleus26`. During one
+pending timed primary flip, try a nonblocking update of the existing
+cursor's position without requesting an event or an out-fence. Keep the
+same cursor framebuffer, geometry and composition. The driver sends
+only position to NVKMS and keeps the original completion queue intact.
+The ordinary Nucleus compositor still waits before submitting timed work.
+Repeat the [physical cursor comparison](https://github.com/nucleus-os/nucleus/blob/e10bcf1cb/docs/graphics/native-render-qualification.md#candidate-4-wayland-deadlines-and-cursor-contention)
+and confirm an intervening scan with an independent checksum. Verify
+that an image change, a second primary or an event request still gets
+busy while the original flip remains pending. Check its completion
+identity and the following untimed frame. Physical qualification is open.
+
+Candidate 4 uses `620.85.02.nucleus25`. The paired
 modules check a shared KAPI revision because the request layout changed.
 The transient CRTC property `NV_NUCLEUS_EARLIEST_PTIMER` takes an absolute
 64-bit GPU timestamp in the raster event clock domain. Zero is untimed.
@@ -643,7 +655,7 @@ successful commit and visual inspection before drawing conclusions.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-four local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-nine local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -672,9 +684,14 @@ no upstream submission recorded.
 | 6f4e55e | Bound the selected RM clock interval independently of control overhead. |
 | 71ebe86 | Trace the cursor channel and test one bounded GPU threshold during a CRC capture. |
 | a39f92f | Sweep timer thresholds around the next primary start using an untimed control. |
+| 37ad28d | Anchor thresholds to accepted starts and check expiry without an RM call. |
+| e011dba | Bracket display submission and vary the ready flip's lead. |
+| 3f43627 | Carry a bounded GPU threshold through atomic validation and the real flip. |
+| 89fd760 | Reject asynchronous and empty requests and bound the calibration interval. |
+| 32a9699 | Move the current cursor independently during a timed primary flip. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
 start at the base and cherry-pick the commits in table order. Compare
-the resulting tree with `git diff --exit-code a39f92f HEAD -- kernel-open src`.
+the resulting tree with `git diff --exit-code 32a9699 HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
