@@ -7,7 +7,17 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 
 ## Implementation series
 
-**Implementation Candidate 3** uses `620.85.02.nucleus24`. Candidate 2
+**Implementation Candidate 4** uses `620.85.02.nucleus25`. The paired
+modules check a shared KAPI revision because the request layout changed.
+The transient CRTC property `NV_NUCLEUS_EARLIEST_PTIMER` takes an absolute
+64-bit GPU timestamp in the raster event clock domain. Zero is untimed.
+Validation requires one changed fixed primary on the measured mode and
+a calibrated future time within 9 ms. A real commit validates again
+and programs the original threshold. No probe, tracing or clock boost
+is required. The threshold controls eligibility. It cannot guarantee a
+particular refresh. Keep ordinary flips untimed during qualification.
+
+Candidate 3 uses `620.85.02.nucleus24`. Candidate 2
 (`d1dba0b`, `620.85.02.nucleus23`) matched the accepted primary start
 and removed the synchronous per-flip RM query. Candidate 1
 (`a9cdebb`, `620.85.02.nucleus22`) matched 12 programmed thresholds

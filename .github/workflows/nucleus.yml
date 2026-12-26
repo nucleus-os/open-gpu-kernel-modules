@@ -22,7 +22,7 @@ jobs:
           git merge-base --is-ancestor "$base" HEAD
           git diff --exit-code "$base" HEAD -- kernel-open src ':!kernel-open/nvidia-drm' \
             ':!kernel-open/nvidia-modeset' ':!kernel-open/common/inc/nucleus-display.h' ':!src/nvidia-modeset/kapi' \
-            ':!kernel-open/common/inc/nucleus-notifier.h' \
+            ':!kernel-open/common/inc/nucleus-notifier.h' ':!kernel-open/common/inc/nvkms-kapi.h' \
             ':!src/nvidia-modeset/src/nvkms-rm.c' ':!src/nvidia-modeset/src/nvkms-evo.c' \
             ':!src/nvidia-modeset/src/nvkms-modeset.c' ':!src/nvidia-modeset/include/nvkms-types.h' \
             ':!src/nvidia-modeset/src/nvkms.c' ':!src/nvidia-modeset/include/nvkms-evo.h' \
@@ -30,7 +30,8 @@ jobs:
             ':!src/nvidia-modeset/src/nvkms-cursor3.c' \
             ':!src/nvidia-modeset/src/nvkms-evo3.c' \
             ':!src/nvidia-modeset/include/nucleus-raster.h' ':!src/nvidia-modeset/include/nucleus-clock.h'
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^8c3db62e919271d6e04c1b2b16b57f829f376ddb '
+          cmp kernel-open/common/inc/nvkms-kapi.h src/nvidia-modeset/kapi/interface/nvkms-kapi.h
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^e772d9741c38878550fdd4b7552e0dc3eab0b907 '
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/notifier-test.c -o "$RUNNER_TEMP/notifier-test"
           "$RUNNER_TEMP/notifier-test"
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/clock-test.c -o "$RUNNER_TEMP/clock-test"
