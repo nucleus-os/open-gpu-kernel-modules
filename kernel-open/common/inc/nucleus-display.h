@@ -14,7 +14,8 @@ enum nucleus_phase {
     NUCLEUS_CRC_ARMED, NUCLEUS_CRC_STOPPING,
     NUCLEUS_WORK_QUEUE, NUCLEUS_WORK_RUN, NUCLEUS_WORK_SOURCE,
     NUCLEUS_VBLANK_CLIENTS, NUCLEUS_RG_CLIENTS, NUCLEUS_RG_PROGRAM,
-    NUCLEUS_SEM_CONTROL, NUCLEUS_SILENT_SAMPLE, NUCLEUS_LAYER_EVIDENCE
+    NUCLEUS_SEM_CONTROL, NUCLEUS_SILENT_SAMPLE, NUCLEUS_LAYER_EVIDENCE,
+    NUCLEUS_CRC_PROGRESS
 };
 
 enum nucleus_sem_action {
@@ -85,6 +86,8 @@ void nvNucleusPublish(struct nucleus_mapping *map);
 void nvNucleusRevoke(struct nucleus_mapping *map);
 unsigned long long nvNucleusRawNs(void);
 void nvNucleusRaster(struct nucleus_observation *obs);
+void nvNucleusPrimeCRC(unsigned int *first, unsigned int stride, unsigned int count);
+int nvNucleusReadCRC(struct nucleus_observation *obs, const unsigned int *entry);
 int nvNucleusTraceEnabled(void);
 unsigned int nvNucleusTakeProbe(unsigned int gpu);
 int nvNucleusTakeSilent(unsigned int gpu);

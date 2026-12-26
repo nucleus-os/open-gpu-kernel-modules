@@ -5442,6 +5442,9 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
                 });
         }
         nvNucleusRaster(&obs);
+        if (pDevEvo->nucleusProbe) {
+            nvNucleusSampleCRC(pDispEvo, head, apiHead, rgHwTimestamp, adjustedTimestamp);
+        }
     }
 
     if (projection.state == NUCLEUS_CLOCK_DISCONTINUITY) {

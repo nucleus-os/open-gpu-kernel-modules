@@ -2022,6 +2022,30 @@ void nvNucleusTrace(const struct nucleus_observation *obs, const void *slot)
 }
 EXPORT_SYMBOL_GPL(nvNucleusTrace);
 
+/* Only touch the compositor field of a private, not-yet-armed C3 probe.
+ * A real zero CRC is indistinguishable from an untouched field. In that
+ * case leave the live prefix short and keep the HAL drain authoritative. */
+void nvNucleusPrimeCRC(unsigned int *first, unsigned int stride, unsigned int count)
+{
+    unsigned int i;
+    for (i = 0; i < count; i++)
+        WRITE_ONCE(first[i * stride], 0);
+    dma_wmb();
+}
+
+int nvNucleusReadCRC(struct nucleus_observation *obs, const unsigned int *entry)
+{
+    obs->cal_before_ns = ktime_get_raw_ns();
+    obs->value_a = READ_ONCE(*entry);
+    dma_rmb();
+    obs->value_b = READ_ONCE(*entry);
+    dma_rmb();
+    obs->cal_after_ns = ktime_get_raw_ns();
+    obs->result = obs->value_a != obs->value_b ? -1 : !!obs->value_a;
+    nvNucleusTrace(obs, NULL);
+    return obs->result == 1;
+}
+
 /* No driver calls, waits or allocations under this lock. Revoke drains
  * any raster reader before KAPI tears down the CPU mapping. */
 static DEFINE_SPINLOCK(nucleus_mapping_lock);

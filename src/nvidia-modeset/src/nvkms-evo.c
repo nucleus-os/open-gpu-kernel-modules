@@ -37,6 +37,7 @@
 #include "nvkms-modepool.h"
 #include "nvkms-evo.h"
 #include "nvkms-evo3.h"
+#include <class/clc37dcrcnotif.h>
 #include "../../../kernel-open/common/inc/nucleus-display.h"
 #include "nvkms-flip.h"
 #include "nvkms-hw-flip.h"
@@ -9227,16 +9228,51 @@ static void EvoUpdateHeadParams(const NVDispEvoRec *pDispEvo, NvU32 head,
 
 /* One capture per device. Reserve the entire C3 notifier (32 bytes of
  * header plus 2047 eight-word entries). Reject a full output array even
- * when the HAL clamps the count. No sampling work in the vblank handler. */
+ * when the HAL clamps the count. */
 #define NUCLEUS_CRC_LIMIT 256
+#define NUCLEUS_CRC_FIRST NVC37D_NOTIFIER_CRC_CRC_ENTRY0_11
+#define NUCLEUS_CRC_STRIDE (NVC37D_NOTIFIER_CRC_CRC_ENTRY1_21 - \
+                            NVC37D_NOTIFIER_CRC_CRC_ENTRY0_13)
 struct NucleusProbe {
     NVDispEvoPtr disp;
     NvU32 displayId;
+    NvU32 nextCRC;
     nvkms_timer_handle_t *timer;
     NVEvoDma dma;
     struct NvKmsDpyCRC32 *entries;
     struct nucleus_observation obs;
 };
+
+/* The deferred raster callback and probe teardown hold the NVKMS lock.
+ * Never wait on a write or infer that an empty entry means no scanout.
+ * Bound catch-up after gaps. Only the final HAL drain validates the data. */
+void nvNucleusSampleCRC(NVDispEvoPtr disp, NvU32 head, NvU32 apiHead,
+                        NvU64 raster, NvU64 active)
+{
+    struct NucleusProbe *probe = disp->pDevEvo->nucleusProbe;
+    const NvU32 *base;
+    struct nucleus_observation obs;
+    NvU32 i;
+
+    if (!probe || probe->disp != disp || probe->obs.head != head ||
+        probe->obs.probe != NUCLEUS_CRC || !raster || !nvNucleusTraceEnabled()) {
+        return;
+    }
+    base = probe->dma.cpuAddress;
+    obs = probe->obs;
+    obs.phase = NUCLEUS_CRC_PROGRESS;
+    obs.value_c = apiHead;
+    obs.raster_timer = raster;
+    obs.active_raw_ns = active;
+    for (i = 0; i < 4 && probe->nextCRC < NUCLEUS_CRC_LIMIT; i++) {
+        obs.sample_index = probe->nextCRC;
+        if (!nvNucleusReadCRC(&obs, base + NUCLEUS_CRC_FIRST +
+                                   probe->nextCRC * NUCLEUS_CRC_STRIDE)) {
+            break;
+        }
+        probe->nextCRC++;
+    }
+}
 
 static void SampleNucleusCounter(struct NucleusProbe *probe, NvU32 index)
 {
@@ -9402,6 +9438,10 @@ void nvNucleusStartProbe(NVDispEvoPtr disp, NvU32 head)
             nvRmFreeEvoDma(dev, &probe->dma);
             goto fail;
         }
+        ct_assert(NUCLEUS_CRC_FIRST + (NUCLEUS_CRC_LIMIT - 1) *
+                  NUCLEUS_CRC_STRIDE < 65536 / sizeof(NvU32));
+        nvNucleusPrimeCRC((NvU32 *)probe->dma.cpuAddress + NUCLEUS_CRC_FIRST,
+                          NUCLEUS_CRC_STRIDE, NUCLEUS_CRC_LIMIT);
         dev->hal->StartCRC32Capture(dev, &probe->dma, connector,
             disp->headState[head].timings.protocol, connector->or.primary,
             head, &update);
