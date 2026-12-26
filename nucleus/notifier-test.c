@@ -13,13 +13,17 @@ static void sweep(void)
     for (i = 0; i < 18; ++i) {
         unsigned long long r = first + i * 50000000ULL;
         unsigned long long expected = r + 8311973 + offsets[i % 8];
-        assert(nucleusSweepStep(&s, r - 7000000, &target) == 0 && !target);
-        nucleusSweepRaster(&s, r - 8333333);
+        unsigned int id = 10 + i * 2;
+        assert(nucleusSweepStep(&s, id, &target) == 0 && !target);
+        /* Candidate 1 step 4 missed this refresh. A tick without its
+         * image, or another image's start, must not consume the anchor. */
+        nucleusSweepRaster(&s, 0, r - 8333312);
+        nucleusSweepRaster(&s, id - 1, r - 8333312);
         assert(!s.raster);
-        nucleusSweepRaster(&s, r);
-        nucleusSweepRaster(&s, r + 8333333);
+        nucleusSweepRaster(&s, id, r);
+        nucleusSweepRaster(&s, id, r + 8333333);
         assert(s.raster == r);
-        assert(nucleusSweepStep(&s, expected - 1, &target) == 1);
+        assert(nucleusSweepStep(&s, id + 1, &target) == 1);
         assert(target == expected);
     }
     assert(nucleusSweepStep(&s, first + 900000000, &target) == 0 && !target);
@@ -29,24 +33,17 @@ static void sweep(void)
     assert(nucleusSweepStep(&s, 1, &target) == 0);
     assert(nucleusSweepStep(&s, 2, &target) == -1 && !target);
     assert(nucleusSweepStep(&s, 0, &target) == -1);
-    nucleusSweepRaster(&s, 100);
+    nucleusSweepRaster(&s, 0, 100);
     assert(nucleusSweepStep(&s, 101, &target) == -1 && !target);
     assert(nucleusSweepStep(&s, 1, &target) == 0);
-    nucleusSweepRaster(&s, 9000000);
-    assert(nucleusSweepStep(&s, 9000001, &target) == -1 && !target);
+    nucleusSweepRaster(&s, 1, 9000000);
+    assert(nucleusSweepStep(&s, 1, &target) == -1 && !target);
     assert(nucleusSweepStep(&s, 1, &target) == 0);
-    nucleusSweepRaster(&s, 1000);
-    assert(nucleusSweepStep(&s, 999, &target) == -1 && !target);
+    nucleusSweepRaster(&s, 1, 1000);
+    assert(nucleusSweepStep(&s, 0, &target) == -1 && !target);
     assert(nucleusSweepStep(&s, ~0ULL - 10, &target) == 0);
-    nucleusSweepRaster(&s, ~0ULL - 1);
+    nucleusSweepRaster(&s, ~0ULL - 10, ~0ULL - 1);
     assert(nucleusSweepStep(&s, ~0ULL, &target) == -1 && !target);
-    for (i = 0; i < 2; ++i) {
-        s = (struct nucleus_sweep){0};
-        assert(nucleusSweepStep(&s, 1, &target) == 0);
-        nucleusSweepRaster(&s, 100);
-        assert(nucleusSweepStep(&s, 7812073 + i, &target) == 2);
-        assert(target == 7812073);
-    }
 }
 
 int main(void)

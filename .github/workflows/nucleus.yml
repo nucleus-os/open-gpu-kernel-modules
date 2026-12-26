@@ -30,7 +30,7 @@ jobs:
             ':!src/nvidia-modeset/src/nvkms-cursor3.c' \
             ':!src/nvidia-modeset/src/nvkms-evo3.c' \
             ':!src/nvidia-modeset/include/nucleus-raster.h' ':!src/nvidia-modeset/include/nucleus-clock.h'
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^21cc2a16a7d7cae3763a0ccba0d94f9f847938a2 '
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^f62d52dc0e38cafdf765626274126cfcdfd15b8c '
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/notifier-test.c -o "$RUNNER_TEMP/notifier-test"
           "$RUNNER_TEMP/notifier-test"
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/clock-test.c -o "$RUNNER_TEMP/clock-test"

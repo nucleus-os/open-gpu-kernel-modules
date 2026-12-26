@@ -7,7 +7,9 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 
 ## Implementation series
 
-**Implementation Candidate 1** uses `620.85.02.nucleus22`.
+**Implementation Candidate 2** uses `620.85.02.nucleus23`. Candidate 1
+(`a9cdebb`, `620.85.02.nucleus22`) matched 12 programmed thresholds
+but assigned one stale reference when a control missed a refresh.
 Keep Research Candidate 21, revision `1fa990c`, package
 `620.85.02.nucleus21` as the baseline. Advance the suffix in
 [`build`](build) and [`dkms.conf`](dkms.conf) together when preparing
@@ -391,17 +393,24 @@ userspace timer argument. Modesets, test-only requests, HeadSurface,
 VRR, tearing, multiple heads in a request and dirty secondary layers
 cannot consume a step. The deadline lives only in the temporary request.
 
-Phase 34 records the zero-based step in `sample_index` and the RM
-PTIMER read in `cal_gpu_ns`. Even steps are controls (result 0).
-The first fresh calibrated raster after the control read anchors the
-following odd step. Require its `raster_timer` to match the control
+Phase 34 records the zero-based step in `sample_index` and the current
+primary binding in `apply_id`. Even steps are controls (result 0).
+Only the control generation's fresh BEGUN in a calibrated blanking
+interval anchors the following odd step. Require the later FINISHED
+to corroborate BEGUN and `raster_timer` to match the control
 image's observed start raster. Center the sweep one period later at the
 measured BEGUN offset, 8,333,333 − 21,360 ns from that anchor.
 Apply offsets −500, +500, −100, +100, −20, +20, −2, +2 µs twice,
 then −500 and +500 µs for the late controls.
 
-Result 1 requests the threshold in `layer_timer`. Result 2 preserves
-an expired target for analysis and leaves the flip untimed. Result −1
+Use the device clock fit to project the target into raw CPU time.
+`cal_before_ns` and `cal_after_ns` bracket the local binding lookup
+and projection. No synchronous RM query runs here. Compare
+`projected_raw_ns` with the bracket end, allowing `clock_error_ns`.
+Result 1 requests the exact GPU threshold in `layer_timer` with at
+most 9 ms projected lead. Result 2 preserves an expired target and
+result 3 marks overlap with clock uncertainty. Both leave the flip
+untimed. Count the latter as unresolved. Result −1
 consumes an invalid sample without programming a delay. Phase 35 records
 the window timer in `layer_timer` and present control in value A.
 Verify bit 8 and the timer clear on every untimed flip. Reject missing

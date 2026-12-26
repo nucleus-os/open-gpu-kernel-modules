@@ -174,6 +174,19 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--replay"))
         return replay();
     exercise(0);
+    {
+        struct NucleusProjection p = {10000000, 25000, NUCLEUS_CLOCK_FUTURE};
+        assert(nucleusDeadline(p, 999999) == -1);
+        assert(nucleusDeadline(p, 1000000) == 1);
+        assert(nucleusDeadline(p, 9974999) == 1);
+        assert(nucleusDeadline(p, 9975000) == 3);
+        assert(nucleusDeadline(p, 10025000) == 3);
+        assert(nucleusDeadline(p, 10025001) == 2);
+        p.state = NUCLEUS_CLOCK_TRACKING;
+        assert(nucleusDeadline(p, 10025001) == 2);
+        p.state = NUCLEUS_CLOCK_DISCONTINUITY;
+        assert(nucleusDeadline(p, 10025001) == -1);
+    }
     exercise(36);
     exercise(-36);
     exercise(500);
