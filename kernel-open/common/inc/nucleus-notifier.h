@@ -2,11 +2,53 @@
 #ifndef NUCLEUS_NOTIFIER_H
 #define NUCLEUS_NOTIFIER_H
 
-/* Diagnostic only. Never accept a caller-supplied GPU deadline. */
-static inline unsigned long long nucleusProbeThreshold(unsigned long long gpu)
+/* Probe 7 only. Alternate controls with a sweep around the measured
+ * BEGUN phase (21,344-21,376 ns before the line-one semaphore).
+ * Never derive the target from the arrival of the tested flip. */
+#define NUCLEUS_SWEEP_PAIRS 18U
+struct nucleus_sweep {
+    unsigned int next;
+    unsigned long long control, raster;
+};
+
+static inline void nucleusSweepRaster(struct nucleus_sweep *s,
+                                      unsigned long long raster)
 {
-    const unsigned long long delay = 12000000ULL;
-    return gpu && gpu <= ~0ULL - delay ? gpu + delay : 0;
+    if ((s->next & 1) && s->next < 2 * NUCLEUS_SWEEP_PAIRS &&
+        s->control && !s->raster && raster > s->control)
+        s->raster = raster;
+}
+
+/* Zero is an untimed control, 1 programs the window, 2 is already
+ * expired and -1 means missing or inconsistent timing. Keep the original
+ * threshold for analysis even when it has expired. All times are PTIMER. */
+static inline int nucleusSweepStep(struct nucleus_sweep *s,
+                                  unsigned long long gpu,
+                                  unsigned long long *threshold)
+{
+    static const int offsets[] = {
+        -500000, 500000, -100000, 100000, -20000, 20000, -2000, 2000
+    };
+    const unsigned long long period = 8333333ULL;
+    unsigned int pair = s->next / 2;
+    unsigned long long delta;
+
+    *threshold = 0;
+    if (s->next > 2 * NUCLEUS_SWEEP_PAIRS)
+        return -1;
+    if (!(s->next++ & 1)) {
+        s->control = gpu;
+        s->raster = 0;
+        return gpu ? 0 : -1;
+    }
+    if (!gpu || !s->raster || s->raster > gpu ||
+        s->raster - s->control > period + 100000)
+        return -1;
+    delta = 8333333 - 21360 + offsets[pair % 8];
+    if (s->raster > ~0ULL - delta)
+        return -1;
+    *threshold = s->raster + delta;
+    return *threshold > gpu ? 1 : 2;
 }
 
 /* Shadow ABI 1. Require a fresh start in this raster's blanking
