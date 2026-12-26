@@ -140,6 +140,9 @@ struct nv_drm_flip {
      */
     uint32_t pending_events;
 
+    /* Immutable from enqueue until the last hardware completion. */
+    bool allows_cursor_motion;
+
     /**
      * @list_entry:
      *

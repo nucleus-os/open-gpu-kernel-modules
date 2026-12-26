@@ -51,9 +51,11 @@
 #endif
 
 #include <linux/dma-fence.h>
+#include "nucleus-cursor.h"
 
 struct nv_drm_atomic_state {
     struct NvKmsKapiRequestedModeSetConfig config;
+    bool cursor_motion;
     nv_drm_atomic_state_base_t base;
 };
 
@@ -80,6 +82,7 @@ nv_drm_atomic_state_alloc(struct drm_device *dev)
 
 void nv_drm_atomic_state_clear(nv_drm_atomic_state_base_t *state)
 {
+    to_nv_atomic_state(state)->cursor_motion = false;
     nv_drm_atomic_state_base_default_clear(state);
 }
 
@@ -509,6 +512,13 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
              * then defer flip object processing to flip event from hardware.
              */
             if (__will_generate_flip_event(crtc, old_crtc_state)) {
+                struct drm_plane_state *cursor = crtc->cursor ?
+                    drm_atomic_get_new_plane_state(state, crtc->cursor) : NULL;
+
+                nv_new_crtc_state->nv_flip->allows_cursor_motion =
+                    nv_new_crtc_state->earliest &&
+                    (!cursor || nucleus_same_cursor(
+                        drm_atomic_get_old_plane_state(state, crtc->cursor), cursor));
                 if (nv_drm_vblank_module_param && nv_new_crtc_state->nv_flip->event != NULL) {
                     drm_crtc_vblank_get(crtc);
                 }
@@ -540,6 +550,9 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
          */
         requested_config->headRequestedConfig[nv_crtc->head] =
             to_nv_crtc_state(new_crtc_state)->req_config;
+        if (to_nv_atomic_state(state)->cursor_motion)
+            requested_config->headRequestedConfig[nv_crtc->head]
+                .cursorRequestedConfig.flags.surfaceChanged = NV_FALSE;
         if (to_nv_crtc_state(new_crtc_state)->earliest)
             requested_config->earliestPTimer = to_nv_crtc_state(new_crtc_state)->earliest;
 
@@ -607,6 +620,67 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
     }
 
     return 0;
+}
+
+/* CRTC modeset locks exclude another submitter from check through swap.
+ * Completion may remove the flip concurrently. Never retain its pointer. */
+static bool nucleus_motion_window(struct nv_drm_crtc *head)
+{
+    bool allowed = false;
+
+    spin_lock(&head->flip_list_lock);
+    if (list_is_singular(&head->flip_list)) {
+        struct nv_drm_flip *flip = list_first_entry(
+            &head->flip_list, struct nv_drm_flip, list_entry);
+        allowed = flip->allows_cursor_motion && list_empty(&flip->deferred_flip_list);
+    }
+    spin_unlock(&head->flip_list_lock);
+    return allowed;
+}
+
+/* Only a position store can cross a pending timed primary. There is no
+ * second flip, buffer transfer, out-fence or completion event to order. */
+static bool nucleus_cursor_motion(nv_drm_atomic_state_base_t *state)
+{
+    struct drm_plane *plane;
+    struct drm_plane_state *old, *next, *motion = NULL;
+    struct drm_crtc *crtc;
+    struct drm_crtc_state *cs;
+    struct drm_connector *connector;
+    struct drm_connector_state *conn;
+    struct drm_colorop *op;
+    struct drm_colorop_state *color;
+    int i;
+
+    for_each_oldnew_plane_in_state(state, plane, old, next, i) {
+        if (motion || plane->type != DRM_PLANE_TYPE_CURSOR ||
+            !nucleus_same_cursor(old, next) || next->crtc->cursor != plane ||
+            (old->crtc_x == next->crtc_x && old->crtc_y == next->crtc_y) ||
+            to_nv_drm_plane_state(next)->fd_user_ptr)
+            return false;
+        motion = next;
+    }
+    if (!motion || state->num_private_objs)
+        return false;
+    for_each_new_connector_in_state(state, connector, conn, i)
+        return false;
+    for_each_new_colorop_in_state(state, op, color, i)
+        return false;
+    for_each_new_crtc_in_state(state, crtc, cs, i) {
+        struct nv_drm_crtc_state *nv = to_nv_crtc_state(cs);
+        const struct NvKmsKapiCursorRequestedConfig *cursor =
+            &nv->req_config.cursorRequestedConfig;
+
+        if (crtc != motion->crtc || !cs->active || cs->event || cs->async_flip ||
+            cs->vrr_enabled || cs->color_mgmt_changed ||
+            drm_atomic_crtc_needs_modeset(cs) || nv->observe || nv->earliest ||
+            memchr_inv(&nv->req_config.flags, 0, sizeof(nv->req_config.flags)) ||
+            !cursor->surface || !cursor->flags.dstXYChanged ||
+            cursor->dstX != motion->crtc_x || cursor->dstY != motion->crtc_y)
+            return false;
+    }
+    return drm_atomic_get_new_crtc_state(state, motion->crtc) &&
+           nucleus_motion_window(to_nv_crtc(motion->crtc));
 }
 
 int nv_drm_atomic_check(struct drm_device *dev,
@@ -741,6 +815,7 @@ int nv_drm_atomic_check(struct drm_device *dev,
                (crtc->cursor ? drm_plane_mask(crtc->cursor) : 0))))
             goto done;
     }
+    to_nv_atomic_state(state)->cursor_motion = nucleus_cursor_motion(state);
     ret = nv_drm_atomic_apply_modeset_config(dev,
                                              state, false /* commit */);
 
@@ -1071,7 +1146,8 @@ int nv_drm_atomic_commit(struct drm_device *dev,
              * updating the list could not trick us into thinking the list is
              * empty when it isn't.
              */
-            if (!list_empty(&nv_crtc->flip_list)) {
+            if (!list_empty(&nv_crtc->flip_list) &&
+                (!to_nv_atomic_state(state)->cursor_motion || crtc_state->event)) {
                 return -EBUSY;
             }
         }
@@ -1143,7 +1219,9 @@ int nv_drm_atomic_commit(struct drm_device *dev,
          * it:
          */
 
-        if (nv_new_crtc_state->nv_flip != NULL) {
+        if (nv_new_crtc_state->nv_flip != NULL &&
+            (!to_nv_atomic_state(state)->cursor_motion ||
+             nv_new_crtc_state->nv_flip->event != NULL)) {
             /*
              * First, defer processing of all pending flips for this crtc until
              * last flip in the queue has been processed. This is to ensure a
