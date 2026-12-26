@@ -5410,7 +5410,7 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
 
     /* Preserve the exact timer used for this deferred callback. Never
      * enable a raster interrupt or acquire a vblank reference for tracing. */
-    if (nvNucleusTraceEnabled()) {
+    {
         const NVHwModeTimingsEvo *t = &pDispEvo->headState[head].timings;
         struct nucleus_observation obs = {
             .phase = NUCLEUS_RASTER,

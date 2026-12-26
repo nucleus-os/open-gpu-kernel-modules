@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #ifndef NUCLEUS_DISPLAY_H
 #define NUCLEUS_DISPLAY_H
+#include "nucleus-notifier.h"
 
 /* Internal observation transport. No pointers or image contents in the trace. */
 enum nucleus_phase {
@@ -13,7 +14,7 @@ enum nucleus_phase {
     NUCLEUS_CRC_ARMED, NUCLEUS_CRC_STOPPING,
     NUCLEUS_WORK_QUEUE, NUCLEUS_WORK_RUN, NUCLEUS_WORK_SOURCE,
     NUCLEUS_VBLANK_CLIENTS, NUCLEUS_RG_CLIENTS, NUCLEUS_RG_PROGRAM,
-    NUCLEUS_SEM_CONTROL, NUCLEUS_SILENT_SAMPLE
+    NUCLEUS_SEM_CONTROL, NUCLEUS_SILENT_SAMPLE, NUCLEUS_LAYER_EVIDENCE
 };
 
 enum nucleus_sem_action {
@@ -35,6 +36,7 @@ struct nucleus_observation {
     unsigned int phase, gpu, head, layer, crtc, plane, fb, slot;
     int result;
     unsigned long long fence_context, fence_seqno;
+    unsigned long long apply_id, layer_timer;
     unsigned long long raster_timer, active_raw_ns;
     unsigned int raster_periods;
     unsigned int trigger_line, blank_start, blank_end, htotal, vtotal;
@@ -49,13 +51,35 @@ struct nucleus_observation {
     unsigned int drm_first, probe, sample_index, value_a, value_b, value_c;
 };
 
-/* Embedded in the KAPI device. Only the Linux trace provider traverses
- * this chain. A raster callback has a GPU and head, no KAPI device. */
+#define NUCLEUS_HEADS 4
+#define NUCLEUS_LAYERS 8
+struct nucleus_images {
+    unsigned int fb[NUCLEUS_HEADS][NUCLEUS_LAYERS];
+};
+
+struct nucleus_head {
+    const void *config;
+    unsigned long long id;
+    unsigned int fb[NUCLEUS_LAYERS];
+    struct nucleus_slot slots[NUCLEUS_LAYERS][2];
+};
+
+/* Embedded in the KAPI device. The Linux provider serializes access.
+ * The config address is only compared during the synchronous apply. */
 struct nucleus_mapping {
     struct nucleus_mapping *next;
+    const void *owner;
     const unsigned char *primary;
-    unsigned int gpu, heads, head_stride, slot_stride;
+    unsigned int gpu, heads, head_stride, layer_stride, slot_stride;
+    struct nucleus_head head[NUCLEUS_HEADS];
 };
+
+unsigned long long nvNucleusBegin(const void *owner, const void *config,
+                                  unsigned int mask, const struct nucleus_images *images);
+void nvNucleusEnd(const void *owner, const void *config, unsigned long long id, int ok);
+void nvNucleusBind(struct nucleus_mapping *map, const void *config,
+                   unsigned int head, unsigned int layer, unsigned int slot, int enabled);
+void nvNucleusReset(struct nucleus_mapping *map);
 
 void nvNucleusPublish(struct nucleus_mapping *map);
 void nvNucleusRevoke(struct nucleus_mapping *map);

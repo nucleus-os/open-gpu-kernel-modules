@@ -1994,27 +1994,30 @@ int nvNucleusTraceEnabled(void)
 }
 EXPORT_SYMBOL_GPL(nvNucleusTraceEnabled);
 
-void nvNucleusTrace(const struct nucleus_observation *obs, const void *slot)
+static void nucleusRead(const void *slot, u32 words[6])
 {
     const u32 *p = slot;
-    u32 words[6] = { 0 };
-
-    if (!trace_nucleus_display_enabled())
-        return;
 
     /* The display writes single words. Keep both samples even if they
      * disagree. Neither a stable pair nor a callback proves freshness. */
-    if (p) {
-        words[0] = READ_ONCE(p[0]);
-        dma_rmb();
-        words[1] = READ_ONCE(p[2]);
-        words[2] = READ_ONCE(p[3]);
-        dma_rmb();
-        words[4] = READ_ONCE(p[2]);
-        words[5] = READ_ONCE(p[3]);
-        dma_rmb();
-        words[3] = READ_ONCE(p[0]);
-    }
+    words[0] = READ_ONCE(p[0]);
+    dma_rmb();
+    words[1] = READ_ONCE(p[2]);
+    words[2] = READ_ONCE(p[3]);
+    dma_rmb();
+    words[4] = READ_ONCE(p[2]);
+    words[5] = READ_ONCE(p[3]);
+    dma_rmb();
+    words[3] = READ_ONCE(p[0]);
+}
+
+void nvNucleusTrace(const struct nucleus_observation *obs, const void *slot)
+{
+    u32 words[6] = { 0 };
+    if (!trace_nucleus_display_enabled())
+        return;
+    if (slot)
+        nucleusRead(slot, words);
     trace_nucleus_display(obs, words);
 }
 EXPORT_SYMBOL_GPL(nvNucleusTrace);
@@ -2023,6 +2026,125 @@ EXPORT_SYMBOL_GPL(nvNucleusTrace);
  * any raster reader before KAPI tears down the CPU mapping. */
 static DEFINE_SPINLOCK(nucleus_mapping_lock);
 static struct nucleus_mapping *nucleus_mappings;
+static u64 nucleus_serial;
+
+unsigned long long nvNucleusBegin(const void *owner, const void *config,
+                                  unsigned int mask, const struct nucleus_images *images)
+{
+    struct nucleus_mapping *map;
+    unsigned long flags;
+    unsigned int h;
+    u64 id;
+
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    id = ++nucleus_serial;
+    for (map = nucleus_mappings; map; map = map->next) {
+        if (map->owner != owner)
+            continue;
+        for (h = 0; h < map->heads; h++) {
+            struct nucleus_head *head = &map->head[h];
+            if (!(mask & BIT(h)))
+                continue;
+            if (head->config) {
+                /* Concurrent applies on one head have ambiguous order. */
+                memset(head, 0, sizeof(*head));
+                continue;
+            }
+            head->id = id;
+            head->config = config;
+            memcpy(head->fb, images->fb[h], sizeof(head->fb));
+        }
+    }
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+    return id;
+}
+EXPORT_SYMBOL_GPL(nvNucleusBegin);
+
+void nvNucleusEnd(const void *owner, const void *config, unsigned long long id, int ok)
+{
+    struct nucleus_mapping *map;
+    unsigned long flags;
+    unsigned int h, l, s;
+
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    for (map = nucleus_mappings; map; map = map->next) {
+        if (map->owner != owner)
+            continue;
+        for (h = 0; h < map->heads; h++) {
+            struct nucleus_head *head = &map->head[h];
+            if (head->config != config || head->id != id)
+                continue;
+            for (l = 0; l < NUCLEUS_LAYERS; l++)
+                for (s = 0; s < 2; s++)
+                    nucleusResolve(&head->slots[l][s], id, ok);
+            head->config = NULL;
+            head->id = 0;
+        }
+    }
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+}
+EXPORT_SYMBOL_GPL(nvNucleusEnd);
+
+void nvNucleusReset(struct nucleus_mapping *map)
+{
+    unsigned long flags;
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    memset(map->head, 0, sizeof(map->head));
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+}
+
+static const void *nucleusAddress(struct nucleus_mapping *map, unsigned int h,
+                                  unsigned int l, unsigned int s)
+{
+    return map->primary + h * map->head_stride + l * map->layer_stride +
+           s * map->slot_stride;
+}
+
+static void nucleusEvidence(struct nucleus_mapping *map, unsigned int h,
+                            unsigned int l, unsigned int s, int change,
+                            u32 words[6], const struct nucleus_observation *raster)
+{
+    const struct nucleus_slot *slot = &map->head[h].slots[l][s];
+    struct nucleus_observation obs = {
+        .phase = NUCLEUS_LAYER_EVIDENCE, .gpu = map->gpu, .head = h,
+        .layer = l, .slot = s, .apply_id = slot->id, .fb = slot->fb,
+        .result = change, .layer_timer = change == NUCLEUS_BOUND ?
+            slot->baseline : slot->begun,
+        .raster_timer = raster ? raster->raster_timer : 0,
+        .active_raw_ns = raster ? raster->active_raw_ns : 0
+    };
+    trace_nucleus_display(&obs, words);
+}
+
+void nvNucleusBind(struct nucleus_mapping *map, const void *config,
+                   unsigned int h, unsigned int l, unsigned int s, int enabled)
+{
+    struct nucleus_head *head;
+    struct nucleus_slot *slot;
+    unsigned long flags;
+    u32 words[6];
+    int change;
+
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    if (!map->owner || h >= map->heads || l >= NUCLEUS_LAYERS || s >= 2)
+        goto out;
+    head = &map->head[h];
+    if (!enabled || head->config != config) {
+        memset(head->slots[l], 0, sizeof(head->slots[l]));
+        goto out;
+    }
+    slot = &head->slots[l][s];
+    nucleusRead(nucleusAddress(map, h, l, s), words);
+    /* Reuse may corroborate a start, but cannot supply a raster sample. */
+    if (slot->accepted) {
+        change = nucleusTimer(words, 2) ? nucleusObserve(slot, words) : 0;
+        nucleusEvidence(map, h, l, s, change ?: NUCLEUS_UNRESOLVED, words, NULL);
+    }
+    nucleusBind(slot, head->id, head->fb[l], words);
+    nucleusEvidence(map, h, l, s, NUCLEUS_BOUND, words, NULL);
+out:
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+}
 
 void nvNucleusPublish(struct nucleus_mapping *map)
 {
@@ -2042,6 +2164,9 @@ void nvNucleusRevoke(struct nucleus_mapping *map)
         if (*link == map) {
             *link = map->next;
             map->next = NULL;
+            map->owner = NULL;
+            map->primary = NULL;
+            memset(map->head, 0, sizeof(map->head));
             break;
         }
     }
@@ -2058,9 +2183,8 @@ void nvNucleusRaster(struct nucleus_observation *obs)
     const unsigned int gpu = obs->gpu, head = obs->head;
     struct nucleus_mapping *map, *match = NULL;
     unsigned long flags;
-
-    if (!trace_nucleus_display_enabled())
-        return;
+    unsigned int l, s;
+    bool tracing = trace_nucleus_display_enabled();
 
     spin_lock_irqsave(&nucleus_mapping_lock, flags);
     for (map = nucleus_mappings; map; map = map->next) {
@@ -2071,9 +2195,23 @@ void nvNucleusRaster(struct nucleus_observation *obs)
         match = map;
     }
     if (match) {
-        const unsigned char *base = match->primary + head * match->head_stride;
-        for (obs->slot = 0; obs->slot < 2; obs->slot++)
-            nvNucleusTrace(obs, base + obs->slot * match->slot_stride);
+        for (l = 0; l < NUCLEUS_LAYERS; l++) {
+            for (s = 0; s < 2; s++) {
+                struct nucleus_slot *slot = &match->head[head].slots[l][s];
+                u32 words[6];
+                int change;
+                if (!slot->accepted && !(tracing && !l))
+                    continue;
+                nucleusRead(nucleusAddress(match, head, l, s), words);
+                if (tracing && !l) {
+                    obs->slot = s;
+                    trace_nucleus_display(obs, words);
+                }
+                change = nucleusObserve(slot, words);
+                if (change)
+                    nucleusEvidence(match, head, l, s, change, words, obs);
+            }
+        }
     }
 out:
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);

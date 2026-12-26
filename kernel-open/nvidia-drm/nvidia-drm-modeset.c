@@ -412,6 +412,7 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
         &(to_nv_atomic_state(state)->config);
     struct NvKmsKapiModeSetReplyConfig reply_config = { };
     struct nucleus_observation obs = { .gpu = nv_dev->gpu_info.gpu_id };
+    struct nucleus_images images = { };
     bool tracing = commit && nvNucleusTraceEnabled();
     struct drm_crtc *crtc;
     struct drm_crtc_state *old_crtc_state, *new_crtc_state;
@@ -446,11 +447,12 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
     }
 
     /* Fence conversion can transfer the last plane reference to a callback. */
-    if (tracing) {
+    if (commit) {
         struct drm_plane *plane;
         struct drm_plane_state *old, *next;
         obs.phase = NUCLEUS_APPLY;
-        nvNucleusTrace(&obs, NULL);
+        if (tracing)
+            nvNucleusTrace(&obs, NULL);
         for_each_oldnew_plane_in_state(state, plane, old, next, i) {
             struct drm_crtc *owner = next->crtc ? next->crtc : old->crtc;
             struct nucleus_observation layer = {
@@ -462,6 +464,10 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
             layer.head = to_nv_crtc(owner)->head;
             layer.crtc = owner->base.id;
             layer.layer = to_nv_plane(plane)->layer_idx;
+            if (next->crtc && layer.head < NUCLEUS_HEADS && layer.layer < NUCLEUS_LAYERS)
+                images.fb[layer.head][layer.layer] = layer.fb;
+            if (!tracing)
+                continue;
             if (next->fence) {
                 layer.fence_context = next->fence->context;
                 layer.fence_seqno = next->fence->seqno;
@@ -538,8 +544,14 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
          nv_drm_write_combine_flush();
     }
 
+    if (commit) {
+        obs.apply_id = nvNucleusBegin(nv_dev->pDevice, requested_config,
+                                       requested_config->headsMask, &images);
+    }
     ret = nvKms->applyModeSetConfig(nv_dev->pDevice, requested_config,
                                     &reply_config, commit) ? 0 : -EINVAL;
+    if (commit)
+        nvNucleusEnd(nv_dev->pDevice, requested_config, obs.apply_id, !ret);
     if (tracing) {
         obs.phase = ret ? NUCLEUS_REJECT : NUCLEUS_ACCEPT;
         nvNucleusTrace(&obs, NULL);

@@ -1,0 +1,76 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef NUCLEUS_NOTIFIER_H
+#define NUCLEUS_NOTIFIER_H
+
+/* Per-layer hardware evidence. No slot stores a pointer to an image, fence
+ * or DRM event. A later arm of the other slot does not end this one. */
+struct nucleus_slot {
+    unsigned long long id, baseline, begun;
+    unsigned int fb, accepted;
+};
+
+enum nucleus_slot_change {
+    NUCLEUS_CONFLICT = -1,
+    NUCLEUS_UNCHANGED = 0,
+    NUCLEUS_BOUND,
+    NUCLEUS_BEGUN,
+    NUCLEUS_CONFIRMED,
+    NUCLEUS_UNRESOLVED
+};
+
+static inline unsigned long long nucleusTimer(const unsigned int w[6],
+                                             unsigned int status)
+{
+    if (w[0] != w[3] || w[1] != w[4] || w[2] != w[5] ||
+        w[0] >> 30 != status || w[1] == 1 || !w[2])
+        return 0;
+    return ((unsigned long long)w[2] << 32) | w[1];
+}
+
+static inline void nucleusBind(struct nucleus_slot *slot,
+                               unsigned long long id, unsigned int fb,
+                               const unsigned int w[6])
+{
+    *slot = (struct nucleus_slot){ .id = id, .fb = fb,
+                                  .baseline = nucleusTimer(w, 2) };
+}
+
+static inline void nucleusResolve(struct nucleus_slot *slot,
+                                  unsigned long long id, int success)
+{
+    if (slot->id != id || !id)
+        return;
+    if (success && slot->baseline && slot->fb)
+        slot->accepted = 1;
+    else
+        *slot = (struct nucleus_slot){0};
+}
+
+/* A FINISHED sample never manufactures a start. Require a separate BEGUN
+ * observation for this accepted generation. An inconsistent timer ends it. */
+static inline int nucleusObserve(struct nucleus_slot *slot,
+                                 const unsigned int w[6])
+{
+    unsigned long long timer;
+    if (!slot->accepted)
+        return NUCLEUS_UNCHANGED;
+    timer = nucleusTimer(w, 1);
+    if (timer > slot->baseline) {
+        if (!slot->begun) {
+            slot->begun = timer;
+            return NUCLEUS_BEGUN;
+        }
+        if (timer != slot->begun) {
+            slot->accepted = 0;
+            return NUCLEUS_CONFLICT;
+        }
+    }
+    timer = nucleusTimer(w, 2);
+    if (timer <= slot->baseline)
+        return NUCLEUS_UNCHANGED;
+    slot->accepted = 0;
+    if (!slot->begun)
+        return NUCLEUS_UNRESOLVED;
+    return timer == slot->begun ? NUCLEUS_CONFIRMED : NUCLEUS_CONFLICT;
+}
+#endif

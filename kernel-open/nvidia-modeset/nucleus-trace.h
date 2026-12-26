@@ -23,6 +23,8 @@ TRACE_EVENT(nucleus_display,
         __field(int, result)
         __field(u64, fence_context)
         __field(u64, fence_seqno)
+        __field(u64, apply_id)
+        __field(u64, layer_timer)
         __field(u64, raster_timer)
         __field(u32, raster_periods)
         __field(u64, active_raw_ns)
@@ -116,6 +118,8 @@ TRACE_EVENT(nucleus_display,
         __entry->result = obs->result;
         __entry->fence_context = obs->fence_context;
         __entry->fence_seqno = obs->fence_seqno;
+        __entry->apply_id = obs->apply_id;
+        __entry->layer_timer = obs->layer_timer;
         __entry->raster_timer = obs->raster_timer;
         __entry->raster_periods = obs->raster_periods;
         __entry->active_raw_ns = obs->active_raw_ns;

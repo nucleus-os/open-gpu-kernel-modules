@@ -600,8 +600,12 @@ static NvBool KmsAllocateDevice(struct NvKmsKapiDevice *device)
 
     ct_assert(NVKMS_MAIN_LAYER == 0);
     ct_assert(NVKMS_KAPI_MAX_NOTIFERS_PER_LAYER == 2);
+    ct_assert(NVKMS_KAPI_MAX_HEADS == NUCLEUS_HEADS);
+    ct_assert(NVKMS_MAX_LAYERS_PER_HEAD == NUCLEUS_LAYERS);
     if (device->traceNotifier && device->numHeads <= NVKMS_KAPI_MAX_HEADS) {
         device->rasterMapping.primary = device->traceNotifier;
+        device->rasterMapping.owner = device;
+        device->rasterMapping.layer_stride = NVKMS_KAPI_NOTIFIER_OFFSET(0, 1, 0);
         device->rasterMapping.gpu = device->gpuId;
         device->rasterMapping.heads = device->numHeads;
         device->rasterMapping.head_stride = NVKMS_KAPI_NOTIFIER_OFFSET(1, 0, 0);
@@ -3709,6 +3713,7 @@ static NvBool KmsFlip(
                 *layerRequestedConfig =
                  &headRequestedConfig->layerRequestedConfig[layer];
 
+            const NvU32 previous = device->layerState[head][layer].currFlipNotifierIndex;
             status = NvKmsKapiLayerConfigToKms(device,
                                                layerRequestedConfig,
                                                layer,
@@ -3719,6 +3724,11 @@ static NvBool KmsFlip(
 
             if (status != NV_TRUE) {
                 goto done;
+            }
+            if (commit && previous != device->layerState[head][layer].currFlipNotifierIndex) {
+                nvNucleusBind(&device->rasterMapping, requestedConfig, head, layer,
+                              device->layerState[head][layer].currFlipNotifierIndex,
+                              layerRequestedConfig->config.surface != NULL);
             }
         }
 
@@ -3933,6 +3943,8 @@ static NvBool ApplyModeSetConfig(
     }
 
     if (bRequiredModeset) {
+        if (commit)
+            nvNucleusReset(&device->rasterMapping);
         return KmsSetMode(device, requestedConfig, replyConfig, commit);
     }
 
