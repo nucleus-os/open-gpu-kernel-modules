@@ -57,10 +57,26 @@ static inline NucleusNs nucleusDistance(NucleusNs a, NucleusNs b)
     return a >= b ? a - b : b - a;
 }
 
-static inline NucleusNs nucleusRadius(struct NucleusSample s)
+/* 620.85.02 PLATFORM_API on the CPU, subdevice_ctrl_timer_kernel.c:
+ * RM brackets three PTIMER reads with four raw CPU samples, selects
+ * the shortest interval and returns its midpoint rounded down. If its
+ * width is w, then 3*w <= outer, floor(w/2) <= left and ceil(w/2) <=
+ * right. Preemption outside that interval must not date the GPU read.
+ * Call only after checking the outer bracket. */
+static inline NucleusNs nucleusAperture(struct NucleusSample s)
 {
     NucleusNs left = s.cpu - s.before, right = s.after - s.cpu;
-    return left > right ? left : right;
+    NucleusNs width = (s.after - s.before) / 3;
+    if (left < width / 2)
+        width = 2 * left + 1;
+    if (right < (width + 1) / 2)
+        width = 2 * right;
+    return width;
+}
+
+static inline NucleusNs nucleusRadius(struct NucleusSample s)
+{
+    return (nucleusAperture(s) + 1) / 2;
 }
 
 /* The aperture and rate limits are qualification policy, not measured
@@ -79,7 +95,9 @@ static inline enum NucleusCalibration nucleusCalibrate(
     if (s.cpu < s.before || s.cpu > s.after)
         goto invalidate;
     reason = NUCLEUS_CAL_APERTURE;
-    if (s.after - s.before > 100000)
+    /* Never admit a control call spanning the entire raster freshness
+     * horizon, even if the midpoint happens to be close to one edge. */
+    if (s.after - s.before >= 100000000ULL || nucleusAperture(s) > 100000)
         goto invalidate;
     reason = NUCLEUS_CAL_FIRST;
     if (!a.gpu)
