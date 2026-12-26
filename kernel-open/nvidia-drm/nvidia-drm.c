@@ -47,7 +47,7 @@ int nv_drm_init(void)
     if (!nvKmsKapiGetFunctionsTable(&nvKmsFuncsTable)) {
         NV_DRM_LOG_ERR(
             "Version mismatch: nvidia-modeset.ko(%s) nvidia-drm.ko(%s)",
-            nvKmsFuncsTable.versionString, NV_VERSION_STRING);
+            nvKmsFuncsTable.versionString, NV_VERSION_STRING "-nucleus-ptimer");
         return -EINVAL;
     }
 

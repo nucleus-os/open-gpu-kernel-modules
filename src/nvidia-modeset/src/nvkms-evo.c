@@ -9276,7 +9276,7 @@ NvBool nvNucleusCheckTime(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *reque
                t->pixelClockHz == 1188000000 &&
                dev->head[head].layer[NVKMS_MAIN_LAYER] &&
                dev->head[head].layer[NVKMS_MAIN_LAYER]->caps.validTimeStampBits == 64 &&
-               nucleusDeadline(p, now) == 1;
+               nucleusDeadline(p, now) == 1 && p.raw - now <= 9000000 - p.error;
     }
     return FALSE;
 }

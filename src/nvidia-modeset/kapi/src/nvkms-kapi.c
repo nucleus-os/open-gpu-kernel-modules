@@ -3818,6 +3818,10 @@ static NvBool KmsFlip(
         }
     }
 
+    if (requestedConfig->earliestPTimer && params->request.numFlipHeads != 1) {
+        status = NV_FALSE;
+        goto done;
+    }
     if (params->request.numFlipHeads == 0) {
         goto done;
     }

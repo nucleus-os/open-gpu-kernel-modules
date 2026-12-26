@@ -732,7 +732,7 @@ int nv_drm_atomic_check(struct drm_device *dev,
         }
         ps = drm_atomic_get_new_plane_state(state, crtc->primary);
         if (!ps || ps->crtc != crtc || !ps->fb || ps->fb == crtc->primary->state->fb ||
-            !crtc_state->active || crtc_state->vrr_enabled ||
+            !crtc_state->active || crtc_state->vrr_enabled || crtc_state->async_flip ||
             drm_atomic_crtc_needs_modeset(crtc_state) ||
             crtc_state->mode.hdisplay != 3840 || crtc_state->mode.vdisplay != 2160 ||
             (crtc_state->mode.flags & DRM_MODE_FLAG_INTERLACE) ||
