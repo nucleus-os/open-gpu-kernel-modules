@@ -3734,6 +3734,7 @@ static NvBool KmsFlip(
 
         flipParams->tf.specified =
             AnyLayerOutputTransferFunctionChanged(headRequestedConfig);
+        flipParams->layer[NVKMS_MAIN_LAYER].timeStamp = requestedConfig->earliestPTimer;
         if (flipParams->tf.specified) {
             enum NvKmsOutputTf tf;
             status = GetOutputTransferFunction(headRequestedConfig, &tf);
@@ -3943,6 +3944,8 @@ static NvBool ApplyModeSetConfig(
     }
 
     if (bRequiredModeset) {
+        if (requestedConfig->earliestPTimer)
+            return NV_FALSE;
         if (commit)
             nvNucleusReset(&device->rasterMapping);
         return KmsSetMode(device, requestedConfig, replyConfig, commit);
@@ -4254,8 +4257,8 @@ NvBool nvKmsKapiGetFunctionsTableInternal
         return NV_FALSE;
     }
 
-    if (nvkms_strcmp(funcsTable->versionString, NV_VERSION_STRING) != 0) {
-        funcsTable->versionString = NV_VERSION_STRING;
+    if (nvkms_strcmp(funcsTable->versionString, NV_VERSION_STRING "-nucleus-ptimer") != 0) {
+        funcsTable->versionString = NV_VERSION_STRING "-nucleus-ptimer";
         return NV_FALSE;
     }
 

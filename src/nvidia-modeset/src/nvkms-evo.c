@@ -9246,6 +9246,41 @@ struct NucleusProbe {
     struct nucleus_observation obs;
 };
 
+/* DRM runs a validation flip under the modeset locks for every real
+ * commit too. Bound the hardware wait there. A caller descheduled after
+ * validation must still submit the same absolute threshold, even if the
+ * threshold has since passed. Never turn it into a fresh relative wait. */
+NvBool nvNucleusCheckTime(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request)
+{
+    NVDispEvoPtr disp = dev->pDispEvo[0];
+    struct NvKmsFlipCommonParams *flip = &request->flip;
+    const NvU32 api = request->head;
+    NvU32 head, i;
+    if (!disp || !nvApiHeadIsActive(disp, api) || disp->pHsChannel[api] ||
+        disp->apiHeadState[api].vrr.active || flip->allowVrr ||
+        !flip->layer[NVKMS_MAIN_LAYER].surface.specified ||
+        !flip->layer[NVKMS_MAIN_LAYER].surface.handle[0] ||
+        flip->layer[NVKMS_MAIN_LAYER].tearing ||
+        nvPopCount32(disp->apiHeadState[api].hwHeadsMask) != 1)
+        return FALSE;
+    for (i = 0; i < ARRAY_LEN(flip->layer); i++) {
+        if (i != NVKMS_MAIN_LAYER && nvIsLayerDirty(flip, i))
+            return FALSE;
+    }
+    FOR_EACH_EVO_HW_HEAD_IN_MASK(disp->apiHeadState[api].hwHeadsMask, head) {
+        const NVHwModeTimingsEvo *t = &disp->headState[head].timings;
+        NvU64 now = nvNucleusRawNs();
+        struct NucleusProjection p = nucleusProject(&dev->rasterClock,
+            flip->layer[NVKMS_MAIN_LAYER].timeStamp, now);
+        return t->rasterSize.x == 4400 && t->rasterSize.y == 2250 &&
+               t->pixelClockHz == 1188000000 &&
+               dev->head[head].layer[NVKMS_MAIN_LAYER] &&
+               dev->head[head].layer[NVKMS_MAIN_LAYER]->caps.validTimeStampBits == 64 &&
+               nucleusDeadline(p, now) == 1;
+    }
+    return FALSE;
+}
+
 /* Serialized with the raster callback and CRC teardown by the NVKMS
  * lock. Only the temporary request carries a hardware deadline. */
 void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request)

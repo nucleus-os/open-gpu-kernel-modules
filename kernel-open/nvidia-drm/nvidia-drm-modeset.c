@@ -540,6 +540,8 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
          */
         requested_config->headRequestedConfig[nv_crtc->head] =
             to_nv_crtc_state(new_crtc_state)->req_config;
+        if (to_nv_crtc_state(new_crtc_state)->earliest)
+            requested_config->earliestPTimer = to_nv_crtc_state(new_crtc_state)->earliest;
 
         requested_config->headsMask |= 1 << nv_crtc->head;
     }
@@ -714,6 +716,31 @@ int nv_drm_atomic_check(struct drm_device *dev,
         goto done;
     }
 
+    /* A constraint covers one changed primary. Reject ambiguous transactions
+     * before allocating a ticket or transferring any fence or flip state. */
+    for_each_new_crtc_in_state(state, crtc, crtc_state, i) {
+        struct drm_plane_state *ps;
+        struct drm_crtc *other;
+        struct drm_crtc_state *cs;
+        int j;
+        if (!to_nv_crtc_state(crtc_state)->earliest)
+            continue;
+        ret = -EINVAL;
+        for_each_new_crtc_in_state(state, other, cs, j) {
+            if (other != crtc)
+                goto done;
+        }
+        ps = drm_atomic_get_new_plane_state(state, crtc->primary);
+        if (!ps || ps->crtc != crtc || !ps->fb || ps->fb == crtc->primary->state->fb ||
+            !crtc_state->active || crtc_state->vrr_enabled ||
+            drm_atomic_crtc_needs_modeset(crtc_state) ||
+            crtc_state->mode.hdisplay != 3840 || crtc_state->mode.vdisplay != 2160 ||
+            (crtc_state->mode.flags & DRM_MODE_FLAG_INTERLACE) ||
+            ((crtc_state->plane_mask | crtc->state->plane_mask) &
+             ~(drm_plane_mask(crtc->primary) |
+               (crtc->cursor ? drm_plane_mask(crtc->cursor) : 0))))
+            goto done;
+    }
     ret = nv_drm_atomic_apply_modeset_config(dev,
                                              state, false /* commit */);
 

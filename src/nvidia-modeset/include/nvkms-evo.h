@@ -302,6 +302,7 @@ NvBool nvReadCRC32Evo(NVDispEvoPtr pDispEvo, NvU32 head,
 void nvNucleusStartProbe(NVDispEvoPtr pDispEvo, NvU32 head);
 void nvNucleusCancelProbe(NVDevEvoPtr pDevEvo);
 struct NvKmsFlipRequestOneHead;
+NvBool nvNucleusCheckTime(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request);
 void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request);
 struct nucleus_observation;
 void nvNucleusSampleCRC(NVDispEvoPtr disp, NvU32 head,

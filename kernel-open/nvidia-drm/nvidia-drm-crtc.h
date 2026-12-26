@@ -61,6 +61,7 @@ void nucleus_ticket_destroy(struct nucleus_ticket *ticket);
 struct nv_drm_crtc {
     NvU32 head;
     struct drm_property *observation;
+    struct drm_property *earliest;
     struct nucleus_ticket tickets[8];
 
 #if defined(NV_DRM_CRTC_FUNCS_HAS_GET_VBLANK_TIMESTAMP)
@@ -189,6 +190,7 @@ struct nv_drm_crtc_state {
      */
     struct nv_drm_flip *nv_flip;
     bool observe;
+    u64 earliest;
     struct nucleus_ticket *ticket;
 
     enum nv_drm_transfer_function regamma_tf;

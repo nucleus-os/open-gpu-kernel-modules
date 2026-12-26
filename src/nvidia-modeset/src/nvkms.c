@@ -2583,6 +2583,11 @@ static NvBool Flip(struct NvKmsPerOpen *pOpen,
         return FALSE;
     }
 
+    if (pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE && !pRequest->commit &&
+        numFlipHeads == 1 && pFlipHead->flip.layer[NVKMS_MAIN_LAYER].timeStamp &&
+        !nvNucleusCheckTime(pDevEvo, pFlipHead))
+        return FALSE;
+
     /* Only a real kernel flip can consume the timed CRC experiment.
      * Feed the temporary request through ordinary NVKMS validation. */
     if (pDevEvo->nucleusProbe && pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE &&

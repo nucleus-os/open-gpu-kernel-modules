@@ -28,7 +28,7 @@
 #include "nvidia-drm-drv.h"
 
 static struct NvKmsKapiFunctionsTable nvKmsFuncsTable = {
-    .versionString = NV_VERSION_STRING,
+    .versionString = NV_VERSION_STRING "-nucleus-ptimer",
 };
 
 const struct NvKmsKapiFunctionsTable* const nvKms = &nvKmsFuncsTable;

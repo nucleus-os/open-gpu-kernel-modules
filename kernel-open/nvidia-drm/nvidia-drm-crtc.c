@@ -1842,7 +1842,8 @@ static int nv_drm_atomic_crtc_get_property(
     const struct nv_drm_crtc_state *nv_drm_crtc_state =
         to_nv_crtc_state_const(state);
 
-    if (property == to_nv_crtc(crtc)->observation) {
+    if (property == to_nv_crtc(crtc)->observation ||
+        property == to_nv_crtc(crtc)->earliest) {
         *val = 0;
         return 0;
     }
@@ -1883,6 +1884,10 @@ static int nv_drm_atomic_crtc_set_property(
         to_nv_crtc_state(state);
     NvBool replaced = false;
 
+    if (property == to_nv_crtc(crtc)->earliest) {
+        nv_drm_crtc_state->earliest = val;
+        return 0;
+    }
     if (property == to_nv_crtc(crtc)->observation) {
         nv_drm_crtc_state->observe = val;
         return 0;
