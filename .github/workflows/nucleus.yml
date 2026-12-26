@@ -22,13 +22,16 @@ jobs:
           git merge-base --is-ancestor "$base" HEAD
           git diff --exit-code "$base" HEAD -- kernel-open src ':!kernel-open/nvidia-drm' \
             ':!kernel-open/nvidia-modeset' ':!kernel-open/common/inc/nucleus-display.h' ':!src/nvidia-modeset/kapi' \
+            ':!kernel-open/common/inc/nucleus-notifier.h' \
             ':!src/nvidia-modeset/src/nvkms-rm.c' ':!src/nvidia-modeset/src/nvkms-evo.c' \
             ':!src/nvidia-modeset/src/nvkms-modeset.c' ':!src/nvidia-modeset/include/nvkms-types.h' \
             ':!src/nvidia-modeset/src/nvkms.c' ':!src/nvidia-modeset/include/nvkms-evo.h' \
             ':!src/nvidia-modeset/src/nvkms-vblank-sem-control.c' \
             ':!src/nvidia-modeset/src/nvkms-evo3.c' \
             ':!src/nvidia-modeset/include/nucleus-raster.h' ':!src/nvidia-modeset/include/nucleus-clock.h'
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^66e2eea935bff3de575f81504ef7256a39b6ed74 '
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^7b71ee79220414b66c63cc12f0a0f64a6bcbed29 '
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/notifier-test.c -o "$RUNNER_TEMP/notifier-test"
+          "$RUNNER_TEMP/notifier-test"
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/clock-test.c -o "$RUNNER_TEMP/clock-test"
           "$RUNNER_TEMP/clock-test"
           cc -std=c11 -Wall -Wextra -Werror nucleus/cp-test.c -o "$RUNNER_TEMP/cp-test"

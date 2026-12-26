@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The eighteen local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The nineteen local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -31,12 +31,29 @@ no upstream submission recorded.
 | bdec36b | Identify vblank semaphore control openers and separate count updates from requests. |
 | 9db9a69 | Bracket a temporary C6 raster WRITE and report timing and VRR state. |
 | b7af75f | Estimate fixed-mode periods between traced raster writes without changing DRM counts. |
+| 966cb9c | Bind accepted layer images to fresh per-slot hardware start observations. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the eighteen commits in table order. Compare
-the resulting tree with `git diff --exit-code b7af75f HEAD -- kernel-open src`.
+start at the base and cherry-pick the nineteen commits in table order. Compare
+the resulting tree with `git diff --exit-code 966cb9c HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Candidate seventeen layer observation
+
+Trace an ordinary fixed-mode flip workload with the probe disarmed. Match
+phase 28 by GPU, apply ID, head, layer, slot and framebuffer. Result 1
+binds a provisional image before submission. Require phase 7 acceptance,
+a stable FINISHED baseline and a nonzero framebuffer. Result 2 records a
+newer stable BEGUN timer on an existing raster callback. Result 3 confirms
+that timer at FINISHED, possibly during slot reuse. Count conflicts (-1),
+unresolved replacements (4) and missing observations separately. Check
+the raw words against the recorded timer and independently reconstruct
+primary starts from phase 11. A second slot can arm before the first starts.
+
+The state belongs to the mapped device. Modesets drop pending observations.
+No new interrupt, DRM event, vblank reference or userspace ABI is involved.
+Neither a start nor a matching finish establishes first visible light.
 
 ## Console-only idle control
 

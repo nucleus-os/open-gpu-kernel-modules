@@ -36,7 +36,7 @@ def imports(path):
 DRM = "nvidia-drm"
 MODESET = "nvidia-modeset"
 PAIR = (MODESET, DRM)
-HOOKS = {"nvNucleusTrace", "nvNucleusTraceEnabled"}
+HOOKS = {"nvNucleusTrace", "nvNucleusTraceEnabled", "nvNucleusBegin", "nvNucleusEnd"}
 
 
 def exports(path):
