@@ -5430,6 +5430,8 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
             .gpu_span_ns = clock->gpuSpan, .cpu_span_ns = clock->cpuSpan,
             .clock_error_ns = projection.error, .projected_raw_ns = projection.raw,
             .clock_state = projection.state,
+            .qualified_clock = projection.state == NUCLEUS_CLOCK_TRACKING &&
+                               !t->doubleScan && !t->hdmi3D,
         };
         if (!pApiHeadState->vrr.active && !t->doubleScan && !t->hdmi3D &&
             projection.state != NUCLEUS_CLOCK_DISCONTINUITY) {

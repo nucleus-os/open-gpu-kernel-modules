@@ -1842,6 +1842,10 @@ static int nv_drm_atomic_crtc_get_property(
     const struct nv_drm_crtc_state *nv_drm_crtc_state =
         to_nv_crtc_state_const(state);
 
+    if (property == to_nv_crtc(crtc)->observation) {
+        *val = 0;
+        return 0;
+    }
     if (property == nv_dev->nv_crtc_regamma_tf_property) {
         *val = nv_drm_crtc_state->regamma_tf;
         return 0;
@@ -1879,6 +1883,10 @@ static int nv_drm_atomic_crtc_set_property(
         to_nv_crtc_state(state);
     NvBool replaced = false;
 
+    if (property == to_nv_crtc(crtc)->observation) {
+        nv_drm_crtc_state->observe = val;
+        return 0;
+    }
     if (property == nv_dev->nv_crtc_regamma_tf_property) {
         if (val != nv_drm_crtc_state->regamma_tf) {
             nv_drm_crtc_state->regamma_tf = val;
@@ -2440,6 +2448,9 @@ static void nv_drm_crtc_destroy(struct drm_crtc *crtc)
 {
     struct nv_drm_crtc *nv_crtc = to_nv_crtc(crtc);
 
+    unsigned int i;
+    for (i = 0; i < ARRAY_SIZE(nv_crtc->tickets); i++)
+        nucleus_ticket_destroy(&nv_crtc->tickets[i]);
     drm_crtc_cleanup(crtc);
 
     nv_drm_free(nv_crtc);
@@ -3475,6 +3486,14 @@ static struct drm_crtc *__nv_drm_crtc_create(struct nv_drm_device *nv_dev,
 #endif
     INIT_LIST_HEAD(&nv_crtc->flip_list);
     spin_lock_init(&nv_crtc->flip_list_lock);
+    {
+        unsigned int n;
+        for (n = 0; n < ARRAY_SIZE(nv_crtc->tickets); n++) {
+            struct nucleus_ticket *ticket = &nv_crtc->tickets[n];
+            spin_lock_init(&ticket->lock);
+            INIT_DELAYED_WORK(&ticket->work, nucleus_ticket_work);
+        }
+    }
     mutex_init(&nv_crtc->vblank_q_lock);
     nv_crtc->modeset_permission_filep = NULL;
 

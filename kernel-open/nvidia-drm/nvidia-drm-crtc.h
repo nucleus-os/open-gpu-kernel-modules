@@ -42,9 +42,26 @@
 #include "nvtypes.h"
 #include "nvkms-kapi.h"
 #include "nv_drm_common_ioctl.h"
+#include "nucleus-display.h"
+#include <linux/workqueue.h>
+
+struct nucleus_ticket {
+    struct nucleus_watch watch;
+    struct delayed_work work;
+    struct drm_device *dev;
+    struct nucleus_packet *packet;
+    atomic_t busy;
+    spinlock_t lock;
+    bool armed;
+};
+
+void nucleus_ticket_work(struct work_struct *work);
+void nucleus_ticket_destroy(struct nucleus_ticket *ticket);
 
 struct nv_drm_crtc {
     NvU32 head;
+    struct drm_property *observation;
+    struct nucleus_ticket tickets[8];
 
 #if defined(NV_DRM_CRTC_FUNCS_HAS_GET_VBLANK_TIMESTAMP)
     /* Last vblank timestamp stored when callback occurs (nanoseconds) */
@@ -171,6 +188,8 @@ struct nv_drm_crtc_state {
      * nv_drm_atomic_crtc_destroy_state().
      */
     struct nv_drm_flip *nv_flip;
+    bool observe;
+    struct nucleus_ticket *ticket;
 
     enum nv_drm_transfer_function regamma_tf;
     struct drm_property_blob *regamma_lut;

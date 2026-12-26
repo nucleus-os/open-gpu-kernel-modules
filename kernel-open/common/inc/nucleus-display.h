@@ -45,6 +45,7 @@ struct nucleus_observation {
     unsigned long long cal_gpu_ns, cal_cpu_raw_ns, cal_before_ns, cal_after_ns;
     unsigned long long gpu_span_ns, cpu_span_ns, clock_error_ns, projected_raw_ns;
     unsigned int clock_state, cal_reason;
+    unsigned int qualified_clock;
     unsigned int drm_pipe, drm_frame_ns, drm_line_ns, drm_counter_mask;
     unsigned int drm_counter_hook, drm_inmodeset;
     unsigned long long drm_offered_ns, drm_before, drm_after, drm_stored_ns;
@@ -54,8 +55,19 @@ struct nucleus_observation {
 
 #define NUCLEUS_HEADS 4
 #define NUCLEUS_LAYERS 8
+/* Protected by nucleus_mapping_lock. The caller must unwatch before
+ * reclaiming storage. A callback may only copy evidence and wake work. */
+struct nucleus_watch {
+    struct nucleus_watch *next;
+    unsigned long long id;
+    unsigned int head;
+    void (*notify)(struct nucleus_watch *, unsigned long long begun,
+                   const struct nucleus_observation *);
+};
+void nvNucleusUnwatch(struct nucleus_watch *watch);
 struct nucleus_images {
     unsigned int fb[NUCLEUS_HEADS][NUCLEUS_LAYERS];
+    struct nucleus_watch *watch[NUCLEUS_HEADS];
 };
 
 struct nucleus_head {

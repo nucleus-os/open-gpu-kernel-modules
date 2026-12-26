@@ -2051,6 +2051,22 @@ int nvNucleusReadCRC(struct nucleus_observation *obs, const unsigned int *entry)
 static DEFINE_SPINLOCK(nucleus_mapping_lock);
 static struct nucleus_mapping *nucleus_mappings;
 static u64 nucleus_serial;
+static struct nucleus_watch *nucleus_watches;
+
+void nvNucleusUnwatch(struct nucleus_watch *watch)
+{
+    unsigned long flags;
+    struct nucleus_watch **link;
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    for (link = &nucleus_watches; *link; link = &(*link)->next) {
+        if (*link == watch) {
+            *link = watch->next;
+            break;
+        }
+    }
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+}
+EXPORT_SYMBOL_GPL(nvNucleusUnwatch);
 
 unsigned long long nvNucleusBegin(const void *owner, const void *config,
                                   unsigned int mask, const struct nucleus_images *images)
@@ -2062,6 +2078,15 @@ unsigned long long nvNucleusBegin(const void *owner, const void *config,
 
     spin_lock_irqsave(&nucleus_mapping_lock, flags);
     id = ++nucleus_serial;
+    for (h = 0; h < NUCLEUS_HEADS; h++) {
+        struct nucleus_watch *w = images->watch[h];
+        if (!w || !(mask & BIT(h)))
+            continue;
+        w->id = id;
+        w->head = h;
+        w->next = nucleus_watches;
+        nucleus_watches = w;
+    }
     for (map = nucleus_mappings; map; map = map->next) {
         if (map->owner != owner)
             continue;
@@ -2232,6 +2257,15 @@ void nvNucleusRaster(struct nucleus_observation *obs)
                     trace_nucleus_display(obs, words);
                 }
                 change = nucleusObserve(slot, words);
+                if (!l && change == NUCLEUS_BEGUN) {
+                    struct nucleus_watch *w;
+                    for (w = nucleus_watches; w; w = w->next) {
+                        if (w->id == slot->id && w->head == head) {
+                            w->notify(w, slot->begun, obs);
+                            break;
+                        }
+                    }
+                }
                 if (change)
                     nucleusEvidence(match, head, l, s, change, words, obs);
             }

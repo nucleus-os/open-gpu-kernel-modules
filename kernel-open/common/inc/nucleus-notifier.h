@@ -2,6 +2,23 @@
 #ifndef NUCLEUS_NOTIFIER_H
 #define NUCLEUS_NOTIFIER_H
 
+/* Shadow ABI 1. Require a fresh start in this raster's blanking
+ * interval. A delayed read of an older start cannot date this image. */
+enum nucleus_status {
+    NUCLEUS_SAMPLE = 1, NUCLEUS_NO_START, NUCLEUS_LAYOUT,
+    NUCLEUS_APPLY_FAILED, NUCLEUS_RASTER_MISS, NUCLEUS_NO_CLOCK
+};
+
+static inline int nucleusInBlank(unsigned long long start,
+                                unsigned long long raster,
+                                unsigned long long to_active,
+                                unsigned long long blank)
+{
+    unsigned long long active = raster + to_active;
+    return start && raster && active >= raster && to_active < blank &&
+           start <= active && active - start < blank;
+}
+
 /* Per-layer hardware evidence. No slot stores a pointer to an image, fence
  * or DRM event. A later arm of the other slot does not end this one. */
 struct nucleus_slot {

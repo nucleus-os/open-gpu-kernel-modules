@@ -1020,9 +1020,18 @@ static int nv_drm_dev_load(struct drm_device *dev)
             struct drm_property *clock = drm_property_create_range(
                 dev, DRM_MODE_PROP_IMMUTABLE, "NV_NUCLEUS_VBLANK_CLOCK", 0, 1);
 
+            struct drm_property *revision = drm_property_create_range(
+                dev, DRM_MODE_PROP_IMMUTABLE, "NV_NUCLEUS_IMAGE_ABI", 0, 1);
+            struct drm_property *request = drm_property_create_bool(
+                dev, DRM_MODE_PROP_ATOMIC, "NV_NUCLEUS_OBSERVE");
             if (clock) {
                 nv_drm_for_each_crtc(crtc, dev) {
                     drm_object_attach_property(&crtc->base, clock, 1);
+                    if (revision && request) {
+                        to_nv_crtc(crtc)->observation = request;
+                        drm_object_attach_property(&crtc->base, revision, 1);
+                        drm_object_attach_property(&crtc->base, request, 0);
+                    }
                 }
             }
 #endif

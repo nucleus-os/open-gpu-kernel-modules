@@ -402,6 +402,8 @@ static int __nv_drm_get_syncpt_data(
  * The function nv_drm_atomic_apply_modeset_config() is getting called
  * at stages (1) and (4) after drm_atomic_helper_swap_state().
  */
+static void nucleus_prepare(nv_drm_atomic_state_base_t *, struct nucleus_images *, struct drm_crtc_state *,
+                            struct drm_crtc_state *);
 static int
 nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
                                    nv_drm_atomic_state_base_t *state,
@@ -492,6 +494,8 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
                 }
             }
 
+            if (nv_new_crtc_state->ticket)
+                nucleus_prepare(state, &images, old_crtc_state, new_crtc_state);
             nv_new_crtc_state->nv_flip->event = new_crtc_state->event;
             nv_new_crtc_state->nv_flip->pending_events = 0;
             new_crtc_state->event = NULL;
@@ -803,6 +807,178 @@ static void __nv_drm_handle_flip_event(struct nv_drm_crtc *nv_crtc)
     nv_drm_free(nv_flip);
 }
 
+/* Private event v1. drm_pending_event must be first: DRM owns and
+ * frees the entire allocation after send, including on file close. */
+struct nucleus_packet {
+    struct drm_pending_event pending;
+    struct {
+        struct drm_event base;
+        u64 cookie;
+        u32 crtc, status, changed, observed;
+        u64 begun, raster, active_ns, error_ns;
+    } event;
+};
+
+static void nucleus_prepare(nv_drm_atomic_state_base_t *state,
+                            struct nucleus_images *images, struct drm_crtc_state *old,
+                            struct drm_crtc_state *cs)
+{
+    struct nucleus_ticket *t = to_nv_crtc_state(cs)->ticket;
+    unsigned int h = to_nv_crtc(cs->crtc)->head;
+    struct drm_plane *plane;
+    bool primary_only = true;
+
+    if (h >= NUCLEUS_HEADS)
+        return;
+    drm_for_each_plane_mask(plane, cs->crtc->dev, old->plane_mask | cs->plane_mask) {
+        unsigned int l = to_nv_plane(plane)->layer_idx;
+        if (plane->type == DRM_PLANE_TYPE_CURSOR)
+            continue;
+        if (plane->type != DRM_PLANE_TYPE_PRIMARY || l != 0)
+            primary_only = false;
+        if (l < NUCLEUS_LAYERS && drm_atomic_get_new_plane_state(state, plane))
+            t->packet->event.changed |= BIT(l);
+    }
+    if (!primary_only || !images->fb[h][0] || !cs->active || cs->vrr_enabled ||
+        drm_atomic_crtc_needs_modeset(cs) || cs->mode.hdisplay != 3840 ||
+        cs->mode.vdisplay != 2160 || (cs->mode.flags & DRM_MODE_FLAG_INTERLACE))
+        return;
+    images->watch[h] = &t->watch;
+    t->packet->event.status = NUCLEUS_NO_START;
+}
+
+/* Called with the mapping lock held. No DRM locks or allocation here.
+ * The worker unregisters under that same lock before accessing the result. */
+static void nucleus_start(struct nucleus_watch *watch, u64 begun,
+                          const struct nucleus_observation *obs)
+{
+    struct nucleus_ticket *t = container_of(watch, struct nucleus_ticket, watch);
+    struct nucleus_packet *p = t->packet;
+    struct system_time_snapshot now;
+    s64 mono;
+
+    spin_lock(&t->lock);
+    p->event.observed = 1;
+    p->event.begun = begun;
+    p->event.raster = obs->raster_timer;
+    p->event.status = NUCLEUS_LAYOUT;
+    /* Only the independently checked progressive fixed mode. */
+    if (!obs->value_b && obs->htotal == 4400 && obs->vtotal == 2250 &&
+        obs->pixel_hz == 1188000000ULL) {
+        p->event.status = NUCLEUS_RASTER_MISS;
+        if (nucleusInBlank(begun, obs->raster_timer, obs->to_active_ns, 333333)) {
+            p->event.status = NUCLEUS_NO_CLOCK;
+            ktime_get_snapshot_id(CLOCK_MONOTONIC, &now);
+            if (obs->qualified_clock && now.valid && obs->active_raw_ns &&
+                obs->active_raw_ns <= S64_MAX &&
+                !check_add_overflow((s64)obs->active_raw_ns,
+                    ktime_to_ns(ktime_sub(now.systime, now.monoraw)), &mono) &&
+                mono > 0) {
+                p->event.active_ns = mono;
+                p->event.error_ns = obs->clock_error_ns;
+                p->event.status = NUCLEUS_SAMPLE;
+            }
+        }
+    }
+    /* Never requeue a timeout that has already begun executing. */
+    if (t->armed && cancel_delayed_work(&t->work))
+        schedule_delayed_work(&t->work, 0);
+    spin_unlock(&t->lock);
+}
+
+void nucleus_ticket_work(struct work_struct *work)
+{
+    struct nucleus_ticket *t = container_of(to_delayed_work(work),
+                                            struct nucleus_ticket, work);
+    nvNucleusUnwatch(&t->watch);
+    drm_send_event(t->dev, &t->packet->pending);
+    t->packet = NULL;
+    atomic_set_release(&t->busy, 0);
+}
+
+void nucleus_ticket_destroy(struct nucleus_ticket *t)
+{
+    nvNucleusUnwatch(&t->watch);
+    cancel_delayed_work_sync(&t->work);
+    if (t->packet)
+        drm_event_cancel_free(t->dev, &t->packet->pending);
+}
+
+static int nucleus_reserve(struct drm_crtc_state *state)
+{
+    struct nv_drm_crtc *c = to_nv_crtc(state->crtc);
+    struct drm_pending_vblank_event *flip = state->event;
+    struct nucleus_packet *p;
+    struct nucleus_ticket *t = NULL;
+    unsigned int n;
+    int ret;
+
+    if (!flip || !flip->base.file_priv || !flip->event.vbl.user_data ||
+        flip->event.base.type != DRM_EVENT_FLIP_COMPLETE)
+        return -EINVAL;
+    for (n = 0; n < ARRAY_SIZE(c->tickets); n++) {
+        if (!atomic_cmpxchg_acquire(&c->tickets[n].busy, 0, 1)) {
+            t = &c->tickets[n];
+            break;
+        }
+    }
+    if (!t)
+        return -EBUSY;
+    ret = -ENOMEM;
+    p = kzalloc(sizeof(*p), GFP_KERNEL);
+    if (!p)
+        goto fail;
+    static_assert(sizeof(p->event) == 64);
+    p->event.base.type = 0x80004e01;
+    p->event.base.length = sizeof(p->event);
+    p->event.crtc = state->crtc->base.id;
+    p->event.cookie = flip->event.vbl.user_data;
+    p->event.status = NUCLEUS_LAYOUT;
+    t->dev = state->crtc->dev;
+    ret = drm_event_reserve_init(t->dev, flip->base.file_priv,
+                                 &p->pending, &p->event.base);
+    if (ret) {
+        kfree(p);
+        goto fail;
+    }
+    t->packet = p;
+    t->watch.notify = nucleus_start;
+    t->armed = false;
+    to_nv_crtc_state(state)->ticket = t;
+    return 0;
+fail:
+    atomic_set_release(&t->busy, 0);
+    return ret;
+}
+
+/* No observation can escape before the swap and apply outcome. */
+static void nucleus_finish(nv_drm_atomic_state_base_t *state, bool swapped, int rc)
+{
+    struct drm_crtc *crtc;
+    struct drm_crtc_state *cs;
+    int i;
+    for_each_new_crtc_in_state(state, crtc, cs, i) {
+        struct nucleus_ticket *t = to_nv_crtc_state(cs)->ticket;
+        unsigned long flags;
+        if (!t)
+            continue;
+        to_nv_crtc_state(cs)->ticket = NULL;
+        if (!swapped) {
+            drm_event_cancel_free(t->dev, &t->packet->pending);
+            t->packet = NULL;
+            atomic_set_release(&t->busy, 0);
+            continue;
+        }
+        spin_lock_irqsave(&t->lock, flags);
+        if (rc)
+            t->packet->event.status = NUCLEUS_APPLY_FAILED;
+        t->armed = true;
+        schedule_delayed_work(&t->work,
+            t->packet->event.status == NUCLEUS_NO_START ? msecs_to_jiffies(50) : 0);
+        spin_unlock_irqrestore(&t->lock, flags);
+    }
+}
+
 int nv_drm_atomic_commit(struct drm_device *dev,
                          nv_drm_atomic_state_base_t *state,
                          bool nonblock)
@@ -869,8 +1045,18 @@ int nv_drm_atomic_commit(struct drm_device *dev,
      * expected.
      */
 
+    for_each_new_crtc_in_state(state, crtc, crtc_state, i) {
+        if (to_nv_crtc_state(crtc_state)->observe) {
+            ret = nucleus_reserve(crtc_state);
+            if (ret) {
+                nucleus_finish(state, false, ret);
+                return ret;
+            }
+        }
+    }
     ret = drm_atomic_helper_swap_state(state, false /* stall */);
     if (WARN_ON(ret != 0)) {
+        nucleus_finish(state, false, ret);
         return ret;
     }
 
@@ -893,9 +1079,9 @@ int nv_drm_atomic_commit(struct drm_device *dev,
      * calling drm_atomic_helper_swap_state().
      */
 
-    if ((ret = nv_drm_atomic_apply_modeset_config(
-                    dev,
-                    state, true /* commit */)) != 0) {
+    ret = nv_drm_atomic_apply_modeset_config(dev, state, true);
+    nucleus_finish(state, true, ret);
+    if (ret != 0) {
         NV_DRM_DEV_LOG_ERR(
             nv_dev,
             "Failed to apply atomic modeset.  Error code: %d",
