@@ -5,433 +5,30 @@ This branch targets the open 620.85.02 stack on Ubuntu 26.10, x86-64,
 Ubuntu owns the other modules, firmware, userspace and both stock DKMS installations.
 Keep a distinct, bootable stock kernel until physical qualification completes.
 
-## Patch series
+## Implementation series
 
-The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-three local patches have
-no upstream submission recorded.
+Research Candidates 1–21 established the baseline. The current pair is
+Research Candidate 21, revision `1fa990c`, package `620.85.02.nucleus21`.
+The next proposed build is **Implementation Candidate 1**. Use
+`620.85.02.nucleus22` for that build. Advance the suffix in
+[`build`](build) and [`dkms.conf`](dkms.conf) together when preparing
+the build. Keep the current package unchanged until then.
 
-| Commit | Contract |
-| --- | --- |
-| 7293bd3 | Convert NVKMS raw timestamps to monotonic time using paired clock snapshots. |
-| f451e1b | Report completions before the first interrupt with monotonic software time and sequence zero. |
-| cb25fd8 | Advertise immutable CRTC property `NV_NUCLEUS_VBLANK_CLOCK=1` while vblank is enabled. |
-| 089c289 | Rebuild plane input and tone-mapping tables from current properties on attachment. |
-| 2a0044f | Enable DRM vblank notifications by default in the Nucleus module. |
-| 0ae01e9 | Trace atomic calls, layer submissions and raw NVKMS notifier observations. |
-| 1a2c474 | Inspect primary slots on existing raster callbacks and the peer before replacement. |
-| f2b3f0b | Move the existing vblank semaphore to line one where blanking allows and record calibration. |
-| ee0b293 | Publish the latest protection level atomically and keep encoder lookup independent of the worker's modeset wait. |
-| 25f85ad | Fit per-device PTIMER rate, bound projection age and report rejected conversions. |
-| 0664c97 | Trace DRM timing inputs and the outcome of each vblank callback. |
-| 80aa35e | Initialize DRM timing constants and trace calibration decisions and resets. |
-| 08967f6 | Observe registration and the previous timestamp. Isolate CRC and RM probes. |
-| d8a66ce | Bracket capture updates and sample counters across a longer idle interval. |
-| 694a57f | Pair NVKMS queued work with dispatch and trace vblank clients and raster programming. |
-| bdec36b | Identify vblank semaphore control openers and separate count updates from requests. |
-| 9db9a69 | Bracket a temporary C6 raster WRITE and report timing and VRR state. |
-| b7af75f | Estimate fixed-mode periods between traced raster writes without changing DRM counts. |
-| 966cb9c | Bind accepted layer images to fresh per-slot hardware start observations. |
-| b70255a | Observe live compositor CRC entries during an armed C3 capture. |
-| 480c4a8 | Deliver a separate primary image event to requesting atomic clients. |
-| 6f4e55e | Bound the selected RM clock interval independently of control overhead. |
-| 71ebe86 | Trace the cursor channel and test one bounded GPU threshold during a CRC capture. |
+The [implementation plan](https://github.com/nucleus-os/nucleus/blob/8cbfa901ab5f17ad0be7bd62ffc9df02ce6dd887/docs/desktop/compositor/nvidia-display-driver-plan.md)
+owns sequencing and exit criteria. The [research baseline](https://github.com/nucleus-os/nucleus/blob/8cbfa901ab5f17ad0be7bd62ffc9df02ce6dd887/docs/graphics/native-render-qualification.md#nvidia-display-baseline)
+records the physical evidence. The driver reports observations and
+enforces requested constraints. Nucleus owns presentation policy.
 
-To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the commits in table order. Compare
-the resulting tree with `git diff --exit-code 71ebe86 HEAD -- kernel-open src`.
-CI checks ancestry, the aggregate patch ID and the display module boundary.
-Review that ID whenever the series changes.
+| Capability | Evidence on the RTX 4090 | Remaining limit |
+| --- | --- | --- |
+| Clock and image | Ordered feedback matched 329 composed and 201 uncovered direct submissions across separate fixed 4K 120 Hz runs. | Verify each new mode, layer combination and clock epoch. |
+| Cursor | 58 stores produced 56 distinct checksum changes. Two writes shared their next active line with a successor. | A store cannot establish latch time. |
+| Earliest presentation | One 12 ms threshold held a ready image through an earlier refresh. Six successors cleared the gate. | Sweep both sides of the boundary with independent fence timing and untimed references before and after. |
+| Idle | Silent writes advanced without a GPU interrupt inside the quiet window. | Physical count continuity and power cost remain unknown. |
+| Recovery | The paired replacement rehearsal passed and normal handoff restored plane color. | Exercise recovery boot, live rollback and abnormal handoff. |
 
-## Candidate twenty-one cursor and timed flip experiments
-
-On the submitting thread phases 30 and 31 bracket atomic check. Phase
-32 precedes plane preparation and phase 3 follows successful preparation.
-Phase 33 records a cursor move. Values A and B are signed 16-bit hotspot
-coordinates encoded in the low half words. In CPU raw nanoseconds,
-`cal_cpu_raw_ns` precedes both FIFO waits and `cal_before_ns` and
-`cal_after_ns` bracket the CPU store to Update. Posted writes can reach
-the engine later. Never assign a presentation time from this bracket.
-
-Probe 7 uses the probe 1 CRC format and lifetime. Only arm it for a
-static desktop with one primary and no overlays on the measured fixed
-4K 120 Hz mode. During capture the first eligible kernel flip gets one
-12 ms PTIMER threshold before ordinary NVKMS validation. There is no
-userspace timer argument. Modesets, test-only requests, HeadSurface,
-VRR, tearing, multiple heads in a request and dirty secondary layers
-cannot consume the attempt. The next ordinary request carries no delay.
-
-Require exactly one phase 34 with nonzero `cal_gpu_ns` and
-`layer_timer = cal_gpu_ns + 12000000`. A failed RM query consumes the
-attempt and leaves the flip untimed. Phase 35 records C3 window DMA
-programming during probes, with the requested timer and present control
-in value A. Verify the threshold reaches the window and clears on the
-next flip. Check the actual raster, layer start and CRC transitions
-independently. Reject missing, early or ambiguous results.
-
-## Candidate twenty clock aperture
-
-The CPU PLATFORM_API path in [RM](../src/nvidia/src/kernel/gpu/subdevice/subdevice_ctrl_timer_kernel.c)
-returns one GPU read bracketed by the closest two of four consecutive
-raw CPU timestamps. It reports their integer midpoint rounded down.
-For an outer query from B to A with returned midpoint M, the selected
-interval width cannot exceed the smallest of `floor((A-B)/3)`,
-`2*(M-B)+1` and `2*(A-M)`. Round half this bound up for the radius.
-The first bound follows from the three adjacent intervals. The others
-bound each half using the position of the midpoint. This is an upper
-bound, not a measurement of the chosen interval.
-
-Verify those semantics and the [raw clock source](../src/nvidia/arch/nvalloc/unix/src/os.c)
-before changing RM versions. This applies only to local CPU correlation.
-Keep tracing the outer timestamps so the bound can be checked independently.
-Check phase 13 decisions and phase 11 projection errors after idle. Reject
-unbracketed samples, outer calls lasting 100 ms or longer and selected
-interval bounds over 100 µs. No retry or timer change is required.
-
-## Candidate nineteen image event
-
-With immutable CRTC property `NV_NUCLEUS_IMAGE_ABI=1`, set the transient
-atomic boolean `NV_NUCLEUS_OBSERVE` on a commit with a flip event and a
-nonzero cookie. Test-only never reserves. Eight tickets per CRTC bound
-the independent observation lifetime. Rejection unwinds reservations.
-On acceptance, read both standard completion and private event
-`0x80004e01` from the submitting DRM file in either order. A ticket waits
-up to 50 ms for evidence before scheduling delivery. The event does
-not delay flip processing, signal a fence or acquire a vblank reference.
-
-The 64-byte native-endian payload includes the DRM type and length,
-64-bit cookie, four 32-bit fields (CRTC ID, status, submitted content
-layer mask and observed mask), then four 64-bit nanosecond fields
-(BEGUN and raster in GPU time, projected first active line in monotonic
-time and calibration uncertainty). Only status 1 carries a projection.
-Status 2 means no start, 3 unsupported configuration, 4 failed apply,
-5 a start outside the sampled blank and 6 unavailable clock conversion.
-There is no hardware sequence claim. The error covers the clock fit
-alone. Compare the original GPU timers with phase 28 and live checksum
-transitions before using a projection for any policy.
-
-Exercise fixed progressive 3840×2160 at 120 Hz with a single primary.
-Expect an unsupported result at modeset, on overlay transitions and
-under VRR. Verify with tracepoints disabled too. Check last-frame idle,
-detach with outstanding work, file close, reattach, reservation failure
-and simultaneous requests from independent devices.
-
-## Candidate eighteen CRC timing
-
-Use the existing one-shot CRC probe with the static marker fixture.
-Phase 29 samples the next compositor word on an existing raster callback
-between phases 18 and 19. Head identifies the hardware head. Value C
-identifies the API head for comparison with the raster timer. Values A
-and B are ordered reads bracketed by cal_before_ns and cal_after_ns in
-raw CPU time. Result 1 advances the index on two equal nonzero reads.
-Zero means both reads were zero and -1 means the reads differed.
-A true zero checksum stalls live observation. Each callback examines
-at most four entries, including any unfilled entry.
-
-Require the completed phase 16 dump to match the entire live prefix.
-Check the first changed entry against independently held image references.
-A read before the estimated first active line bounds when the CRC was
-already available. Never assign a frame from an empty word, a late read,
-the drain time or a presumed fixed delay from scanout to DMA visibility.
-
-## Candidate seventeen layer observation
-
-Trace an ordinary fixed-mode flip workload with the probe disarmed. Match
-phase 28 by GPU, apply ID, head, layer, slot and framebuffer. Result 1
-binds a provisional image before submission. Require phase 7 acceptance,
-a stable FINISHED baseline and a nonzero framebuffer. Result 2 records a
-newer stable BEGUN timer on an existing raster callback. Result 3 confirms
-that timer at FINISHED, possibly during slot reuse. Count conflicts (-1),
-unresolved replacements (4) and missing observations separately. Check
-the raw words against the recorded timer and independently reconstruct
-primary starts from phase 11. A second slot can arm before the first starts.
-
-The state belongs to the mapped device. Modesets drop pending observations.
-No new interrupt, DRM event, vblank reference or userspace ABI is involved.
-Neither a start nor a matching finish establishes first visible light.
-
-## Console-only idle control
-
-Use candidate thirteen or later with the probe disarmed. Start with
-`python3 -I nucleus/idle --inspect PCI` using the full domain-zero PCI
-address of the GPU driving the display. Check the active framebuffer,
-mode and MSI vectors. Run `sudo /usr/bin/python3 -I nucleus/idle --preflight PCI`
-to test one sequence notification and private tracefs access. This
-desktop check cannot establish idle behavior.
-
-For one boot, remove the splash option and append
-`systemd.unit=multi-user.target vt.global_cursor_default=0` at the boot
-menu. Leave the regular boot entry unchanged. Sign in on a local VT
-and wait for startup to settle. Keep the kernel framebuffer on one
-display. Do not start a desktop, GPU monitor, compositor or renderer.
-Run `sudo /usr/bin/python3 -I nucleus/idle PCI` and retain its JSON
-outside the source tree. Do not type or switch VTs during the capture.
-Return to the usual desktop by rebooting normally.
-
-The tool reads the existing progressive mode and waits for earlier
-activity to drain. It samples GPU-wide MSI counts for five seconds,
-requests one CRTC sequence event, samples for two seconds during
-callback service, waits five seconds, samples ten seconds after
-shutoff and requests a second event. It neither sets a mode nor
-renders. A private tracefs instance uses the monotonic clock. Its
-filter admits a phase 25 disable only with zero clients in all three
-lists and both configuration bits clear. Require the matching DRM
-unregistration, an undisturbed quiet window and renewed callbacks.
-Preserve rejections and inspect transitions before repeating.
-
-Record the actual mode and GPU address. Compare MSI deltas per second
-only at the observed mode. A vector can carry other GPU activity.
-An idle vector does not prove autonomous retrace counting, and a DRM
-sequence jump can come from elapsed-time reconstruction. No RM counter
-queries or clock changes belong in this baseline.
-
-## Candidate fifteen fixed-mode comparison
-
-Run `idle --compare PCI` in the text console. The two idle passes below
-now precede a separate active control. A future sequence request keeps
-callbacks running for approximately twelve seconds. Compare the GPU-wide
-MSI delta with the number of callback intervals, the sum of traced
-period estimates and the exact rational estimate from the endpoints.
-Extra interrupts or delayed user reads can invalidate this control.
-Keep the raw records on failure. These three passes never open NVML.
-
-Optionally append `--energy` to repeat both idle arms after the control.
-Keep NVML open across that pair. Read cumulative GPU energy on the display
-PCI device immediately outside each six-second IRQ window. Divide the
-millijoule change by the raw time between call midpoints. Reject counter
-resets, windows outside the idle binding and nonzero interior GPU IRQs.
-The JSON keeps energy errors separate from the first three measurements.
-The calls themselves may wake the GPU and sensor update cadence is unknown.
-Treat one pair as a screening measurement. Confirm small differences with
-repeated, order-balanced runs and an external meter before changing policy.
-
-Phase 11 `periods` is an estimate since the previous sample on this
-API head. Zero means unknown. Check fixed progressive scanout, inactive
-head VRR, unchanged binding and mode, and no intervening display updates.
-The driver rejects intervals longer than 20 seconds and residuals over
-1/32 of a period. The trace reader keeps the delivered DRM increment
-separate. Agreement during active service cannot prove continuity while
-asleep. Both endpoint methods can miss an integral slip. Never use this
-estimate as a physical retrace counter.
-
-Anchor the idle comparison at the last accepted DRM callback. A single
-declined callback immediately before unsubscribe is admissible only when
-the DRM count and stored timestamp remain unchanged through restart.
-Include its GPU interval in the sum. Reject any decline in the active
-control. Run the arithmetic checks after capture so an unexpected
-comparison cannot suppress the independent energy pair.
-
-## Candidate fourteen silent raster qualification
-
-Use the console procedure with `--compare` and retain the JSON in a
-file. Both passes measure the same six-second quiet interval followed
-by a separate four-second tail. The first pass uses normal shutoff.
-The second arms selector 6 only after a clean baseline and after its
-own active sample. Do not arm this selector by hand. Only the traced
-last raster unsubscribe on the selected device can consume it.
-
-On one active head with empty callback lists the C6 path reuses the
-existing reserved DMA slot and line in continuous WRITE mode. A
-nine-second driver timer reads the slot before disabling the binding.
-The tail includes that update. An earlier registration, modeset or
-core teardown cancels the experiment. Phase 27 results 1, 2 and -1
-identify the initial read, timed read and cancellation. Phase 25
-records the final disable, after DRM unregistration in the WRITE pass.
-Require matching double reads and compare the PTIMER advance to raw
-elapsed time. The two-period tolerance detects gross staleness only.
-Check the quiet MSI counts independently. No event during this window
-alone can establish freshness, exact cadence or the number of retraces.
-
-In `timing`, phase 11 slot zero represents one GPU raster observation.
-Fields a, b and c report device VRR enablement, head activation and
-timing type. Phase 12 carries DRM frame duration in ns, count before
-and after, previous, offered and stored timestamps and first-callback
-status. Separate the first callback after each registration from
-steady delivery. Compare positive timer differences to hardware totals
-and actual DRM increments. Retain repeated or missing timestamps.
-An observed pass indicates capture integrity. It does not certify
-interrupt suppression, idle power or a production timing source.
-
-## Candidate thirteen semaphore activity
-
-Repeat the stationary control with the selector zero. Phase 26 carries
-the control serial, opener TGID and client type (0 user, 1 kernel) in
-A, B and C. Serial numbers are module-local and can wrap. Registration
-is device-wide. Other observations identify API head and hardware slot.
-Result 1 registers a control, 2 refreshes only the count, 3 waits for a
-swap interval, 4 releases normally, 5 accelerates by ioctl and 6 removes
-one entry after acceleration. Count each control separately even when
-one ordinary callback services many controls. Expect registration to
-precede tracing for existing desktop clients.
-
-An opener can pass a descriptor or exit. Check process lifetime and
-identity before attributing activity. A count-only update cannot show
-whether a client reads it or plans a GPU-side request. Preserve the
-client's ability to make progress without a new ioctl.
-
-## Candidate twelve idle work
-
-Keep Ubuntu's core RM module. Run a stationary marker with no counter
-query before repeating with probe 5. Compare the interval after phase
-14 unregistration with the preceding steady interval on the same head.
-No additional vblank reference, timer or RM query is needed for tracing.
-
-* Phases 20 and 21 record queue attempts and dispatch under the worker
-  lock. A is 0 for coalescible KAPI events, 1 or 2 for immediate plain
-  or reference timers and 3 or 4 for the delayed equivalents. B pairs
-  timers by nonzero cookie. C records interrupt context. A nonzero
-  dispatch result means cancellation. Work can outnumber wakeups.
-* Phase 22 identifies the callback on the dispatching thread. Layer
-  codes 1 through 5 mean ordinary vblank, raster semaphore, raster
-  line one, nonstall and flip completion. A raster notification carries
-  hardware head in slot and observed and expected semaphore in A and B.
-  It can arrive without a phase 11 timestamp. Leave unmarked work unknown.
-* Phases 23, 24 and 25 report ordinary client changes, raster client
-  changes and software semaphore configuration. These and source 1
-  carry API head, hardware head in slot and both ordinary list lengths
-  and raster list length in A, B and C. Result bits 0 and 1 indicate
-  an RM callback handle and configured raster semaphore. A configuration
-  record alone cannot prove hardware applied the change.
-
-Only the NVKMS side of the RM boundary is visible. The core's private
-counter increments and expiry callback remain unobserved. Never infer
-expiry from a nominal 300 refreshes or from DRM unregistration.
-
-## Candidate eleven observations
-
-Run unarmed resize and held markers first. Phase 14 brackets callback
-registration (1 start, 2 success, -1 failure, 0 unregistered). Phase 12
-includes the previous stored time and whether the first callback is
-still pending. Flag a jump from time zero and inspect the preceding
-registration. Never credit elapsed uptime to a new display binding.
-
-For a separate traced experiment, root writes one unsigned decimal
-value to `/sys/module/nvidia_modeset/parameters/nucleus_probe`.
-Use 256 times the GPU id observed in phase 11 plus the probe number.
-Zero disarms a pending request. The next supported owner checksum
-on that GPU while tracing consumes it. Verify consumption and the
-trace even when the requesting application succeeds. A failed or
-skipped fixture can leave the request armed. Clear it before any other run.
-
-| Probe | Evidence in phase 16 values A, B, C |
-| --- | --- |
-| 1 | Compositor, raster generator and output CRC in DMA order |
-| 2 | Diagnostic raster frame, line and pixel |
-| 3 | Low-power frame count, LOADV count, success mask (require 3) |
-| 4 | RM vblank count without the low latency hint |
-| 5 | RM vblank count with the low latency hint |
-| 7 | Probe 1 with one bounded primary flip threshold, reported as CRC |
-
-Phase 15 begins one device experiment. Phase 17 ends it with sample
-count and result (0 completed, -1 invalidated, -2 setup failure).
-Require uninterrupted indices from zero. A completed counter probe
-requires two successful RM statuses independently. Their raw CPU
-brackets are in cal_before_ns and cal_after_ns. Unsupported controls
-and zero-filled failures provide no counter evidence. Leave the display
-idle between the two reads nine seconds apart. Verify interrupt expiry
-in the trace. The RM queries themselves may renew callbacks.
-
-CRC uses a single C3 notifier for one second. Phases 18 and 19 bound
-the interval after start and before stop. Entry timestamps are drain
-times. Do not assign them to refreshes. Reject empty, overflowed,
-truncated or interrupted captures. A second checksum, modeset or
-teardown cancels the experiment. Correlate transitions only after
-independently locating a frame boundary. No probe supplies a DRM counter.
-
-## Candidate ten qualification
-
-The atomic commit computes DRM timing constants from the adjusted mode
-after state swap and before applying the new configuration. Check phase 12
-against phase 11 raster totals and pixel clock on each fixed progressive
-mode. Compare count deltas across idle, repeated timers and handoffs with
-candidate nine. Separate software fallback, accepted hardware time and
-unchanged stored time. A duration estimate cannot prove retrace identity.
-
-Phase 13 reports per-device calibration decisions even without a mapped
-primary slot. Decode `cal_reason` using `enum NucleusCalibration`. For RM
-queries, `result` is the RM status, the four calibration fields hold the
-attempted sample and the spans describe the resulting fit. Teardown
-clears a live anchor. A discontinuity records the previous anchor and
-offending raster timer. Follow acquisition through the first phase 11
-tracking projection. A successful fit alone does not guarantee one.
-
-Keep the baseline free of counter queries. NVKMS increments
-`vblankCount` on callback dispatch in `nvkms-modeset.c`. RM's
-`dispcmnCtrlCmdSystemGetVblankCounter_IMPL` in
-`disp_common_kern_ctrl_minimal.c` can register a persistent callback
-and renew its timeout, even when reading the GSP shared count. Its
-contract leaves the value undefined while vblank is inactive. Qualify
-any passive source across interrupt disable, wrap and reset before
-exposing a DRM counter hook.
-
-## DRM vblank accounting probe
-
-Candidate nine adds phase 12 to the display trace. It leaves the number
-of calls to DRM, vblank references and timestamp conversion unchanged.
-The driver samples the CRTC frame and line durations, counter mask and
-hook, modeset state, offered monotonic time and software count before
-calling DRM. Afterward it records the handler result and a coherent
-count and timestamp pair. The tracepoint runs outside the timestamp lock.
-The two snapshots do not hold the lock across the core call. Exclude
-overlapping modesets, interrupted captures and mismatched core events.
-
-On a single fixed progressive output, compare repeated GPU timers and
-idle gaps to the sequence delta. A handled callback with a nonzero
-offered timestamp, no hardware counter and zero frame duration is a
-candidate for DRM's one-per-interrupt path. Check the actual event and
-stored timestamp. Never infer a hardware count from a callback count.
-Repeat with the checksum fixture, which can delay event delivery.
-
-## Raster clock qualification
-
-Each device anchors raw CPU time to the latest accepted RM pair. Fit the
-rate over at least two seconds. Closely spaced modesets update the anchor
-while retaining a separate baseline. The active refresh timer requests
-two seconds during acquisition and ten seconds while tracking. Releasing
-the core channel clears history, including on suspend. Timer regressions,
-inconsistent rates or more than 30 seconds since the baseline restart
-acquisition. Failed queries and rejected [clock apertures](#candidate-twenty-clock-aperture)
-clear the fit.
-
-These are experimental guards. The maximum skew is 500 ppm plus sample
-uncertainty. The projected error includes the current anchor radius,
-the two fit radii scaled by distance, 5 ppm of assumed residual drift
-and rounding. It excludes line timing and panel response. It cannot
-prove a bound on unobserved clock changes. Reject errors above 250 µs,
-anchors older than 12 seconds, triggers over 100 ms from the read and
-future triggers. A first active line after the read is legitimate.
-Only tracking supplies a hardware timestamp. All other states return
-zero for DRM software estimation. No new precision claim is exported.
-
-Build `nucleus/clock-test.c` with the CI flags. For offline replay pass
-`--replay` and stream six headerless decimal CSV columns in callback
-order, one slot per raster observation on one device. Supply
-`cal_before_ns,cal_cpu_raw_ns,cal_after_ns,cal_gpu_ns,raster_timer,sample_raw_ns`.
-Output is clock state, projected trigger, estimated error, GPU span
-and CPU span. Start a new process at every clock epoch. A trace can
-omit calibrations between callbacks. Compare live state and spans
-before attributing differences to arithmetic. On hardware verify
-cold start, repeated head registration, idle return, suspend and
-recovery. Count every software estimate separately from hardware time.
-
-## Connector events during shutdown
-
-A blocking detach can hold the connection lock while waiting for an
-NVKMS flip. The same NVKMS event thread looks up encoders under the
-mode configuration mutex. A protection worker holding that mutex while
-waiting for the connection lock can prevent the flip from being delivered.
-The worker now relies on the DRM iterator for connector lifetime and the
-connection lock for property updates. Per-connector atomic publication
-coalesces changes until the worker consumes the latest level. A modeset
-or property read observes the level without clearing the pending bit.
-
-Check both orders of publication relative to consumption with
-`nucleus/cp-test.c`. On hardware, overlap protection changes with
-detach and verify the flip callback can run while the worker waits.
-Check the journal for timeouts and empty dequeues even on a successful
-session exit. Verify HDCP enable, failure, loss, reconnect and unload
-separately. This change leaves timeout recovery and flip attribution
-unchanged.
+Start with [build and rehearsal](#build-and-rehearse), [staging](#stage-one-boot-target)
+and [recovery](#recover). Keep the [patch series](#patch-series) reproducible.
 
 ## Build and rehearse
 
@@ -511,7 +108,146 @@ policy, load, timestamp residuals, zero sequences, counter continuity and
 color state across handoff before changing scheduling. A successful boot
 alone leaves those questions open.
 
-## Notifier experiment
+## Recover
+
+If the target fails, choose the recovery kernel in GRUB without editing
+its command line. Run rollback from either kernel with the **original**
+target and recovery arguments. Reboot the target to load stock again.
+
+```bash
+sudo /usr/bin/python3 -I nucleus/driver rollback --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
+```
+
+Roll back before NVIDIA package changes, kernel removal or rebuilding the
+initramfs. If an initramfs has since absorbed the overlay, regenerate that
+image after restoring stock selection and inspect it before booting. Each
+new ABI needs its own build and qualification.
+
+## Image event contract
+
+With immutable CRTC property `NV_NUCLEUS_IMAGE_ABI=1`, set the transient
+atomic boolean `NV_NUCLEUS_OBSERVE` on a commit with a flip event and a
+nonzero cookie. Test-only never reserves. Eight tickets per CRTC bound
+the independent observation lifetime. Rejection unwinds reservations.
+On acceptance, read both standard completion and private event
+`0x80004e01` from the submitting DRM file in either order. A ticket waits
+up to 50 ms for evidence before scheduling delivery. The event does
+not delay flip processing, signal a fence or acquire a vblank reference.
+
+The 64-byte native-endian payload includes the DRM type and length,
+64-bit cookie, four 32-bit fields (CRTC ID, status, submitted content
+layer mask and observed mask), then four 64-bit nanosecond fields
+(BEGUN and raster in GPU time, projected first active line in monotonic
+time and calibration uncertainty). Only status 1 carries a projection.
+Status 2 means no start, 3 unsupported configuration, 4 failed apply,
+5 a start outside the sampled blank and 6 unavailable clock conversion.
+There is no hardware sequence claim. The error covers the clock fit
+alone. Compare the original GPU timers with phase 28 and live checksum
+transitions before using a projection for any policy.
+
+Exercise fixed progressive 3840×2160 at 120 Hz with a single primary.
+Expect an unsupported result at modeset, on overlay transitions and
+under VRR. Verify with tracepoints disabled too. Check last-frame idle,
+detach with outstanding work, file close, reattach, reservation failure
+and simultaneous requests from independent devices.
+
+## Clock conversion
+
+### RM sample interval
+
+The CPU PLATFORM_API path in [RM](../src/nvidia/src/kernel/gpu/subdevice/subdevice_ctrl_timer_kernel.c)
+returns one GPU read bracketed by the closest two of four consecutive
+raw CPU timestamps. It reports their integer midpoint rounded down.
+For an outer query from B to A with returned midpoint M, the selected
+interval width cannot exceed the smallest of `floor((A-B)/3)`,
+`2*(M-B)+1` and `2*(A-M)`. Round half this bound up for the radius.
+The first bound follows from the three adjacent intervals. The others
+bound each half using the position of the midpoint. This is an upper
+bound, not a measurement of the chosen interval.
+
+Verify those semantics and the [raw clock source](../src/nvidia/arch/nvalloc/unix/src/os.c)
+before changing RM versions. This applies only to local CPU correlation.
+Keep tracing the outer timestamps so the bound can be checked independently.
+Check phase 13 decisions and phase 11 projection errors after idle. Reject
+unbracketed samples, outer calls lasting 100 ms or longer and selected
+interval bounds over 100 µs. No retry or timer change is required.
+
+### Raster clock qualification
+
+Each device anchors raw CPU time to the latest accepted RM pair. Fit the
+rate over at least two seconds. Closely spaced modesets update the anchor
+while retaining a separate baseline. The active refresh timer requests
+two seconds during acquisition and ten seconds while tracking. Releasing
+the core channel clears history, including on suspend. Timer regressions,
+inconsistent rates or more than 30 seconds since the baseline restart
+acquisition. Failed queries and rejected [clock intervals](#rm-sample-interval)
+clear the fit.
+
+These are experimental guards. The maximum skew is 500 ppm plus sample
+uncertainty. The projected error includes the current anchor radius,
+the two fit radii scaled by distance, 5 ppm of assumed residual drift
+and rounding. It excludes line timing and panel response. It cannot
+prove a bound on unobserved clock changes. Reject errors above 250 µs,
+anchors older than 12 seconds, triggers over 100 ms from the read and
+future triggers. A first active line after the read is legitimate.
+Only tracking supplies a hardware timestamp. All other states return
+zero for DRM software estimation. No new precision claim is exported.
+
+Build `nucleus/clock-test.c` with the CI flags. For offline replay pass
+`--replay` and stream six headerless decimal CSV columns in callback
+order, one slot per raster observation on one device. Supply
+`cal_before_ns,cal_cpu_raw_ns,cal_after_ns,cal_gpu_ns,raster_timer,sample_raw_ns`.
+Output is clock state, projected trigger, estimated error, GPU span
+and CPU span. Start a new process at every clock epoch. A trace can
+omit calibrations between callbacks. Compare live state and spans
+before attributing differences to arithmetic. On hardware verify
+cold start, repeated head registration, idle return, suspend and
+recovery. Count every software estimate separately from hardware time.
+
+### DRM vblank accounting
+
+The atomic commit computes DRM timing constants from the adjusted mode
+after state swap and before applying the new configuration. Check phase 12
+against phase 11 raster totals and pixel clock on each fixed progressive
+mode. Compare counts across idle, repeated timers and handoffs. Separate
+software fallback, accepted hardware time and unchanged stored time.
+
+Phase 12 records the CRTC timing and count snapshots around DRM
+accounting without changing the number of calls or vblank references.
+The driver samples the CRTC frame and line durations, counter mask and
+hook, modeset state, offered monotonic time and software count before
+calling DRM. Afterward it records the handler result and a coherent
+count and timestamp pair. The tracepoint runs outside the timestamp lock.
+The two snapshots do not hold the lock across the core call. Exclude
+overlapping modesets, interrupted captures and mismatched core events.
+
+On a single fixed progressive output, compare repeated GPU timers and
+idle gaps to the sequence delta. A handled callback with a nonzero
+offered timestamp, no hardware counter and zero frame duration is a
+candidate for DRM's one-per-interrupt path. Check the actual event and
+stored timestamp. Never infer a hardware count from a callback count.
+Repeat with the checksum fixture, which can delay event delivery.
+
+Phase 13 reports per-device calibration decisions even without a mapped
+primary slot. Decode `cal_reason` using `enum NucleusCalibration`. For RM
+queries, `result` is the RM status, the four calibration fields hold the
+attempted sample and the spans describe the resulting fit. Teardown
+clears a live anchor. A discontinuity records the previous anchor and
+offending raster timer. Follow acquisition through the first phase 11
+tracking projection. A successful fit alone does not guarantee one.
+
+Keep the baseline free of counter queries. NVKMS increments
+`vblankCount` on callback dispatch in `nvkms-modeset.c`. RM's
+`dispcmnCtrlCmdSystemGetVblankCounter_IMPL` in
+`disp_common_kern_ctrl_minimal.c` can register a persistent callback
+and renew its timeout, even when reading the GSP shared count. Its
+contract leaves the value undefined while vblank is inactive. Qualify
+any passive source across interrupt disable, wrap and reset before
+exposing a DRM counter hook.
+
+## Image and cursor diagnostics
+
+### Notifier experiment
 
 Enable the ftrace event `nucleus/nucleus_display` only for a capture.
 There are no notifier writes, waits or changes to presentation feedback
@@ -562,7 +298,278 @@ during a hold and at replacement. Validate against the later FINISHED
 timer and independent image evidence. A missing BEGUN sample cannot
 rule out a shorter transition between observations.
 
-## Color handoff
+### Layer observation
+
+Trace an ordinary fixed-mode flip workload with the probe disarmed. Match
+phase 28 by GPU, apply ID, head, layer, slot and framebuffer. Result 1
+binds a provisional image before submission. Require phase 7 acceptance,
+a stable FINISHED baseline and a nonzero framebuffer. Result 2 records a
+newer stable BEGUN timer on an existing raster callback. Result 3 confirms
+that timer at FINISHED, possibly during slot reuse. Count conflicts (-1),
+unresolved replacements (4) and missing observations separately. Check
+the raw words against the recorded timer and independently reconstruct
+primary starts from phase 11. A second slot can arm before the first starts.
+
+The state belongs to the mapped device. Modesets drop pending observations.
+No new interrupt, DRM event, vblank reference or userspace ABI is involved.
+Neither a start nor a matching finish establishes first visible light.
+
+### One-shot probes
+
+Run unarmed resize and held markers first. Phase 14 brackets callback
+registration (1 start, 2 success, -1 failure, 0 unregistered). Phase 12
+includes the previous stored time and whether the first callback is
+still pending. Flag a jump from time zero and inspect the preceding
+registration. Never credit elapsed uptime to a new display binding.
+
+For a separate traced experiment, root writes one unsigned decimal
+value to `/sys/module/nvidia_modeset/parameters/nucleus_probe`.
+Use 256 times the GPU id observed in phase 11 plus the probe number.
+Zero disarms a pending request. The next supported owner checksum
+on that GPU while tracing consumes it. Verify consumption and the
+trace even when the requesting application succeeds. A failed or
+skipped fixture can leave the request armed. Clear it before any other run.
+
+| Probe | Evidence in phase 16 values A, B, C |
+| --- | --- |
+| 1 | Compositor, raster generator and output CRC in DMA order |
+| 2 | Diagnostic raster frame, line and pixel |
+| 3 | Low-power frame count, LOADV count, success mask (require 3) |
+| 4 | RM vblank count without the low latency hint |
+| 5 | RM vblank count with the low latency hint |
+| 7 | Probe 1 with one bounded primary flip threshold, reported as CRC |
+
+Phase 15 begins one device experiment. Phase 17 ends it with sample
+count and result (0 completed, -1 invalidated, -2 setup failure).
+Require uninterrupted indices from zero. A completed counter probe
+requires two successful RM statuses independently. Their raw CPU
+brackets are in cal_before_ns and cal_after_ns. Unsupported controls
+and zero-filled failures provide no counter evidence. Leave the display
+idle between the two reads nine seconds apart. Verify interrupt expiry
+in the trace. The RM queries themselves may renew callbacks.
+
+CRC uses a single C3 notifier for one second. Phases 18 and 19 bound
+the interval after start and before stop. Entry timestamps are drain
+times. Do not assign them to refreshes. Reject empty, overflowed,
+truncated or interrupted captures. A second checksum, modeset or
+teardown cancels the experiment. Correlate transitions only after
+independently locating a frame boundary. No probe supplies a DRM counter.
+
+### CRC timing
+
+Use the existing one-shot CRC probe with the static marker fixture.
+Phase 29 samples the next compositor word on an existing raster callback
+between phases 18 and 19. Head identifies the hardware head. Value C
+identifies the API head for comparison with the raster timer. Values A
+and B are ordered reads bracketed by cal_before_ns and cal_after_ns in
+raw CPU time. Result 1 advances the index on two equal nonzero reads.
+Zero means both reads were zero and -1 means the reads differed.
+A true zero checksum stalls live observation. Each callback examines
+at most four entries, including any unfilled entry.
+
+Require the completed phase 16 dump to match the entire live prefix.
+Check the first changed entry against independently held image references.
+A read before the estimated first active line bounds when the CRC was
+already available. Never assign a frame from an empty word, a late read,
+the drain time or a presumed fixed delay from scanout to DMA visibility.
+
+### Cursor stores and timed flips
+
+On the submitting thread phases 30 and 31 bracket atomic check. Phase
+32 precedes plane preparation and phase 3 follows successful preparation.
+Phase 33 records a cursor move. Values A and B are signed 16-bit hotspot
+coordinates encoded in the low half words. In CPU raw nanoseconds,
+`cal_cpu_raw_ns` precedes both FIFO waits and `cal_before_ns` and
+`cal_after_ns` bracket the CPU store to Update. Posted writes can reach
+the engine later. Never assign a presentation time from this bracket.
+
+Probe 7 uses the probe 1 CRC format and lifetime. Only arm it for a
+static desktop with one primary and no overlays on the measured fixed
+4K 120 Hz mode. During capture the first eligible kernel flip gets one
+12 ms PTIMER threshold before ordinary NVKMS validation. There is no
+userspace timer argument. Modesets, test-only requests, HeadSurface,
+VRR, tearing, multiple heads in a request and dirty secondary layers
+cannot consume the attempt. The next ordinary request carries no delay.
+
+Require exactly one phase 34 with nonzero `cal_gpu_ns` and
+`layer_timer = cal_gpu_ns + 12000000`. A failed RM query consumes the
+attempt and leaves the flip untimed. Phase 35 records C3 window DMA
+programming during probes, with the requested timer and present control
+in value A. Verify the threshold reaches the window and clears on the
+next flip. Check the actual raster, layer start and CRC transitions
+independently. Reject missing, early or ambiguous results.
+
+## Idle and retrace continuity
+
+### Console-only idle control
+
+Disarm probes before the baseline. Start with
+`python3 -I nucleus/idle --inspect PCI` using the full domain-zero PCI
+address of the GPU driving the display. Check the active framebuffer,
+mode and MSI vectors. Run `sudo /usr/bin/python3 -I nucleus/idle --preflight PCI`
+to test one sequence notification and private tracefs access. This
+desktop check cannot establish idle behavior.
+
+For one boot, remove the splash option and append
+`systemd.unit=multi-user.target vt.global_cursor_default=0` at the boot
+menu. Leave the regular boot entry unchanged. Sign in on a local VT
+and wait for startup to settle. Keep the kernel framebuffer on one
+display. Do not start a desktop, GPU monitor, compositor or renderer.
+Run `sudo /usr/bin/python3 -I nucleus/idle PCI` and retain its JSON
+outside the source tree. Do not type or switch VTs during the capture.
+Return to the usual desktop by rebooting normally.
+
+The tool reads the existing progressive mode and waits for earlier
+activity to drain. It samples GPU-wide MSI counts for five seconds,
+requests one CRTC sequence event, samples for two seconds during
+callback service, waits five seconds, samples ten seconds after
+shutoff and requests a second event. It neither sets a mode nor
+renders. A private tracefs instance uses the monotonic clock. Its
+filter admits a phase 25 disable only with zero clients in all three
+lists and both configuration bits clear. Require the matching DRM
+unregistration, an undisturbed quiet window and renewed callbacks.
+Preserve rejections and inspect transitions before repeating.
+
+Record the actual mode and GPU address. Compare MSI deltas per second
+only at the observed mode. A vector can carry other GPU activity.
+An idle vector does not prove autonomous retrace counting, and a DRM
+sequence jump can come from elapsed-time reconstruction. No RM counter
+queries or clock changes belong in this baseline.
+
+### Silent raster qualification
+
+Use the console procedure with `--compare` and retain the JSON in a
+file. Both passes measure the same six-second quiet interval followed
+by a separate four-second tail. The first pass uses normal shutoff.
+The second arms selector 6 only after a clean baseline and after its
+own active sample. Do not arm this selector by hand. Only the traced
+last raster unsubscribe on the selected device can consume it.
+
+On one active head with empty callback lists the C6 path reuses the
+existing reserved DMA slot and line in continuous WRITE mode. A
+nine-second driver timer reads the slot before disabling the binding.
+The tail includes that update. An earlier registration, modeset or
+core teardown cancels the experiment. Phase 27 results 1, 2 and -1
+identify the initial read, timed read and cancellation. Phase 25
+records the final disable, after DRM unregistration in the WRITE pass.
+Require matching double reads and compare the PTIMER advance to raw
+elapsed time. The two-period tolerance detects gross staleness only.
+Check the quiet MSI counts independently. No event during this window
+alone can establish freshness, exact cadence or the number of retraces.
+
+In `timing`, phase 11 slot zero represents one GPU raster observation.
+Fields a, b and c report device VRR enablement, head activation and
+timing type. Phase 12 carries DRM frame duration in ns, count before
+and after, previous, offered and stored timestamps and first-callback
+status. Separate the first callback after each registration from
+steady delivery. Compare positive timer differences to hardware totals
+and actual DRM increments. Retain repeated or missing timestamps.
+An observed pass indicates capture integrity. It does not certify
+interrupt suppression, idle power or a production timing source.
+
+### Fixed-mode comparison
+
+Run `idle --compare PCI` in the text console. The two idle passes below
+now precede a separate active control. A future sequence request keeps
+callbacks running for approximately twelve seconds. Compare the GPU-wide
+MSI delta with the number of callback intervals, the sum of traced
+period estimates and the exact rational estimate from the endpoints.
+Extra interrupts or delayed user reads can invalidate this control.
+Keep the raw records on failure. These three passes never open NVML.
+
+Optionally append `--energy` to repeat both idle arms after the control.
+Keep NVML open across that pair. Read cumulative GPU energy on the display
+PCI device immediately outside each six-second IRQ window. Divide the
+millijoule change by the raw time between call midpoints. Reject counter
+resets, windows outside the idle binding and nonzero interior GPU IRQs.
+The JSON keeps energy errors separate from the first three measurements.
+The calls themselves may wake the GPU and sensor update cadence is unknown.
+Treat one pair as a screening measurement. Confirm small differences with
+repeated, order-balanced runs and an external meter before changing policy.
+
+Phase 11 `periods` is an estimate since the previous sample on this
+API head. Zero means unknown. Check fixed progressive scanout, inactive
+head VRR, unchanged binding and mode, and no intervening display updates.
+The driver rejects intervals longer than 20 seconds and residuals over
+1/32 of a period. The trace reader keeps the delivered DRM increment
+separate. Agreement during active service cannot prove continuity while
+asleep. Both endpoint methods can miss an integral slip. Never use this
+estimate as a physical retrace counter.
+
+Anchor the idle comparison at the last accepted DRM callback. A single
+declined callback immediately before unsubscribe is admissible only when
+the DRM count and stored timestamp remain unchanged through restart.
+Include its GPU interval in the sum. Reject any decline in the active
+control. Run the arithmetic checks after capture so an unexpected
+comparison cannot suppress the independent energy pair.
+
+### Semaphore activity
+
+Repeat the stationary control with the selector zero. Phase 26 carries
+the control serial, opener TGID and client type (0 user, 1 kernel) in
+A, B and C. Serial numbers are module-local and can wrap. Registration
+is device-wide. Other observations identify API head and hardware slot.
+Result 1 registers a control, 2 refreshes only the count, 3 waits for a
+swap interval, 4 releases normally, 5 accelerates by ioctl and 6 removes
+one entry after acceleration. Count each control separately even when
+one ordinary callback services many controls. Expect registration to
+precede tracing for existing desktop clients.
+
+An opener can pass a descriptor or exit. Check process lifetime and
+identity before attributing activity. A count-only update cannot show
+whether a client reads it or plans a GPU-side request. Preserve the
+client's ability to make progress without a new ioctl.
+
+### Idle work
+
+Keep Ubuntu's core RM module. Run a stationary marker with no counter
+query before repeating with probe 5. Compare the interval after phase
+14 unregistration with the preceding steady interval on the same head.
+No additional vblank reference, timer or RM query is needed for tracing.
+
+* Phases 20 and 21 record queue attempts and dispatch under the worker
+  lock. A is 0 for coalescible KAPI events, 1 or 2 for immediate plain
+  or reference timers and 3 or 4 for the delayed equivalents. B pairs
+  timers by nonzero cookie. C records interrupt context. A nonzero
+  dispatch result means cancellation. Work can outnumber wakeups.
+* Phase 22 identifies the callback on the dispatching thread. Layer
+  codes 1 through 5 mean ordinary vblank, raster semaphore, raster
+  line one, nonstall and flip completion. A raster notification carries
+  hardware head in slot and observed and expected semaphore in A and B.
+  It can arrive without a phase 11 timestamp. Leave unmarked work unknown.
+* Phases 23, 24 and 25 report ordinary client changes, raster client
+  changes and software semaphore configuration. These and source 1
+  carry API head, hardware head in slot and both ordinary list lengths
+  and raster list length in A, B and C. Result bits 0 and 1 indicate
+  an RM callback handle and configured raster semaphore. A configuration
+  record alone cannot prove hardware applied the change.
+
+Only the NVKMS side of the RM boundary is visible. The core's private
+counter increments and expiry callback remain unobserved. Never infer
+expiry from a nominal 300 refreshes or from DRM unregistration.
+
+## Session handoff
+
+### Connector events during shutdown
+
+A blocking detach can hold the connection lock while waiting for an
+NVKMS flip. The same NVKMS event thread looks up encoders under the
+mode configuration mutex. A protection worker holding that mutex while
+waiting for the connection lock can prevent the flip from being delivered.
+The worker now relies on the DRM iterator for connector lifetime and the
+connection lock for property updates. Per-connector atomic publication
+coalesces changes until the worker consumes the latest level. A modeset
+or property read observes the level without clearing the pending bit.
+
+Check both orders of publication relative to consumption with
+`nucleus/cp-test.c`. On hardware, overlap protection changes with
+detach and verify the flip callback can run while the worker waits.
+Check the journal for timeouts and empty dequeues even on a successful
+session exit. Verify HDCP enable, failure, loss, reconnect and unload
+separately. This change leaves timeout recovery and flip attribution
+unchanged.
+
+### Color handoff
 
 Run the plane table decision test with the compiler command in CI.
 It checks the same decision used by the driver. Physical qualification
@@ -575,17 +582,40 @@ inherited input table with neutral properties and no color change flags.
 Atomic validation can run for a test-only request. Correlate it with a
 successful commit and visual inspection before drawing conclusions.
 
-## Recover
+## Patch series
 
-If the target fails, choose the recovery kernel in GRUB without editing
-its command line. Run rollback from either kernel with the **original**
-target and recovery arguments. Reboot the target to load stock again.
+The upstream base is NVIDIA tag `620.85.02` at
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-three local patches have
+no upstream submission recorded.
 
-```bash
-sudo /usr/bin/python3 -I nucleus/driver rollback --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
-```
+| Commit | Contract |
+| --- | --- |
+| 7293bd3 | Convert NVKMS raw timestamps to monotonic time using paired clock snapshots. |
+| f451e1b | Report completions before the first interrupt with monotonic software time and sequence zero. |
+| cb25fd8 | Advertise immutable CRTC property `NV_NUCLEUS_VBLANK_CLOCK=1` while vblank is enabled. |
+| 089c289 | Rebuild plane input and tone-mapping tables from current properties on attachment. |
+| 2a0044f | Enable DRM vblank notifications by default in the Nucleus module. |
+| 0ae01e9 | Trace atomic calls, layer submissions and raw NVKMS notifier observations. |
+| 1a2c474 | Inspect primary slots on existing raster callbacks and the peer before replacement. |
+| f2b3f0b | Move the existing vblank semaphore to line one where blanking allows and record calibration. |
+| ee0b293 | Publish the latest protection level atomically and keep encoder lookup independent of the worker's modeset wait. |
+| 25f85ad | Fit per-device PTIMER rate, bound projection age and report rejected conversions. |
+| 0664c97 | Trace DRM timing inputs and the outcome of each vblank callback. |
+| 80aa35e | Initialize DRM timing constants and trace calibration decisions and resets. |
+| 08967f6 | Observe registration and the previous timestamp. Isolate CRC and RM probes. |
+| d8a66ce | Bracket capture updates and sample counters across a longer idle interval. |
+| 694a57f | Pair NVKMS queued work with dispatch and trace vblank clients and raster programming. |
+| bdec36b | Identify vblank semaphore control openers and separate count updates from requests. |
+| 9db9a69 | Bracket a temporary C6 raster WRITE and report timing and VRR state. |
+| b7af75f | Estimate fixed-mode periods between traced raster writes without changing DRM counts. |
+| 966cb9c | Bind accepted layer images to fresh per-slot hardware start observations. |
+| b70255a | Observe live compositor CRC entries during an armed C3 capture. |
+| 480c4a8 | Deliver a separate primary image event to requesting atomic clients. |
+| 6f4e55e | Bound the selected RM clock interval independently of control overhead. |
+| 71ebe86 | Trace the cursor channel and test one bounded GPU threshold during a CRC capture. |
 
-Roll back before NVIDIA package changes, kernel removal or rebuilding the
-initramfs. If an initramfs has since absorbed the overlay, regenerate that
-image after restoring stock selection and inspect it before booting. Each
-new ABI needs its own build and qualification.
+To reproduce the kernel changes in a disposable checkout of this fork,
+start at the base and cherry-pick the commits in table order. Compare
+the resulting tree with `git diff --exit-code 71ebe86 HEAD -- kernel-open src`.
+CI checks ancestry, the aggregate patch ID and the display module boundary.
+Review that ID whenever the series changes.
