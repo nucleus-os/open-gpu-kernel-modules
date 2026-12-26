@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The nineteen local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -32,12 +32,31 @@ no upstream submission recorded.
 | 9db9a69 | Bracket a temporary C6 raster WRITE and report timing and VRR state. |
 | b7af75f | Estimate fixed-mode periods between traced raster writes without changing DRM counts. |
 | 966cb9c | Bind accepted layer images to fresh per-slot hardware start observations. |
+| b70255a | Observe live compositor CRC entries during an armed C3 capture. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the nineteen commits in table order. Compare
-the resulting tree with `git diff --exit-code 966cb9c HEAD -- kernel-open src`.
+start at the base and cherry-pick the twenty commits in table order. Compare
+the resulting tree with `git diff --exit-code b70255a HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Candidate eighteen CRC timing
+
+Use the existing one-shot CRC probe with the static marker fixture.
+Phase 29 samples the next compositor word on an existing raster callback
+between phases 18 and 19. Head identifies the hardware head. Value C
+identifies the API head for comparison with the raster timer. Values A
+and B are ordered reads bracketed by cal_before_ns and cal_after_ns in
+raw CPU time. Result 1 advances the index on two equal nonzero reads.
+Zero means both reads were zero and -1 means the reads differed.
+A true zero checksum stalls live observation. Each callback examines
+at most four entries, including any unfilled entry.
+
+Require the completed phase 16 dump to match the entire live prefix.
+Check the first changed entry against independently held image references.
+A read before the estimated first active line bounds when the CRC was
+already available. Never assign a frame from an empty word, a late read,
+the drain time or a presumed fixed delay from scanout to DMA visibility.
 
 ## Candidate seventeen layer observation
 
