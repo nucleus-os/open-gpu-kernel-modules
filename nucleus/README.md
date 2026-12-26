@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-two local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-three local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -35,12 +35,39 @@ no upstream submission recorded.
 | b70255a | Observe live compositor CRC entries during an armed C3 capture. |
 | 480c4a8 | Deliver a separate primary image event to requesting atomic clients. |
 | 6f4e55e | Bound the selected RM clock interval independently of control overhead. |
+| 71ebe86 | Trace the cursor channel and test one bounded GPU threshold during a CRC capture. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
 start at the base and cherry-pick the commits in table order. Compare
-the resulting tree with `git diff --exit-code 6f4e55e HEAD -- kernel-open src`.
+the resulting tree with `git diff --exit-code 71ebe86 HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Candidate twenty-one cursor and timed flip experiments
+
+On the submitting thread phases 30 and 31 bracket atomic check. Phase
+32 precedes plane preparation and phase 3 follows successful preparation.
+Phase 33 records a cursor move. Values A and B are signed 16-bit hotspot
+coordinates encoded in the low half words. In CPU raw nanoseconds,
+`cal_cpu_raw_ns` precedes both FIFO waits and `cal_before_ns` and
+`cal_after_ns` bracket the CPU store to Update. Posted writes can reach
+the engine later. Never assign a presentation time from this bracket.
+
+Probe 7 uses the probe 1 CRC format and lifetime. Only arm it for a
+static desktop with one primary and no overlays on the measured fixed
+4K 120 Hz mode. During capture the first eligible kernel flip gets one
+12 ms PTIMER threshold before ordinary NVKMS validation. There is no
+userspace timer argument. Modesets, test-only requests, HeadSurface,
+VRR, tearing, multiple heads in a request and dirty secondary layers
+cannot consume the attempt. The next ordinary request carries no delay.
+
+Require exactly one phase 34 with nonzero `cal_gpu_ns` and
+`layer_timer = cal_gpu_ns + 12000000`. A failed RM query consumes the
+attempt and leaves the flip untimed. Phase 35 records C3 window DMA
+programming during probes, with the requested timer and present control
+in value A. Verify the threshold reaches the window and clears on the
+next flip. Check the actual raster, layer start and CRC transitions
+independently. Reject missing, early or ambiguous results.
 
 ## Candidate twenty clock aperture
 
@@ -293,6 +320,7 @@ skipped fixture can leave the request armed. Clear it before any other run.
 | 3 | Low-power frame count, LOADV count, success mask (require 3) |
 | 4 | RM vblank count without the low latency hint |
 | 5 | RM vblank count with the low latency hint |
+| 7 | Probe 1 with one bounded primary flip threshold, reported as CRC |
 
 Phase 15 begins one device experiment. Phase 17 ends it with sample
 count and result (0 completed, -1 invalidated, -2 setup failure).

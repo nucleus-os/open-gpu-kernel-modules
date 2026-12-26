@@ -10,6 +10,11 @@ int main(void)
     unsigned int done[] = {2u<<30, 32, 8, 2u<<30, 32, 8};
     unsigned int i;
 
+    assert(!nucleusProbeThreshold(0));
+    assert(nucleusProbeThreshold(1ULL << 32) == (1ULL << 32) + 12000000);
+    assert(nucleusProbeThreshold(~0ULL - 12000000) == ~0ULL);
+    assert(!nucleusProbeThreshold(~0ULL - 11999999));
+
     assert(nucleusInBlank(978624, 1000000, 299943, 333333));
     assert(!nucleusInBlank(966610, 1000000, 299943, 333333));
     assert(!nucleusInBlank(1299944, 1000000, 299943, 333333));
