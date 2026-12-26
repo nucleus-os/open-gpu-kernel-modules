@@ -2,6 +2,53 @@
 #include <assert.h>
 #include "../kernel-open/common/inc/nucleus-notifier.h"
 
+static void sweep(void)
+{
+    struct nucleus_sweep s = {0};
+    unsigned long long target, first = 1ULL << 40;
+    const int offsets[] = {-500000, 500000, -100000, 100000,
+                           -20000, 20000, -2000, 2000};
+    unsigned int i;
+
+    for (i = 0; i < 18; ++i) {
+        unsigned long long r = first + i * 50000000ULL;
+        unsigned long long expected = r + 8311973 + offsets[i % 8];
+        assert(nucleusSweepStep(&s, r - 7000000, &target) == 0 && !target);
+        nucleusSweepRaster(&s, r - 8333333);
+        assert(!s.raster);
+        nucleusSweepRaster(&s, r);
+        nucleusSweepRaster(&s, r + 8333333);
+        assert(s.raster == r);
+        assert(nucleusSweepStep(&s, expected - 1, &target) == 1);
+        assert(target == expected);
+    }
+    assert(nucleusSweepStep(&s, first + 900000000, &target) == 0 && !target);
+    assert(nucleusSweepStep(&s, first + 910000000, &target) == -1 && !target);
+
+    s = (struct nucleus_sweep){0};
+    assert(nucleusSweepStep(&s, 1, &target) == 0);
+    assert(nucleusSweepStep(&s, 2, &target) == -1 && !target);
+    assert(nucleusSweepStep(&s, 0, &target) == -1);
+    nucleusSweepRaster(&s, 100);
+    assert(nucleusSweepStep(&s, 101, &target) == -1 && !target);
+    assert(nucleusSweepStep(&s, 1, &target) == 0);
+    nucleusSweepRaster(&s, 9000000);
+    assert(nucleusSweepStep(&s, 9000001, &target) == -1 && !target);
+    assert(nucleusSweepStep(&s, 1, &target) == 0);
+    nucleusSweepRaster(&s, 1000);
+    assert(nucleusSweepStep(&s, 999, &target) == -1 && !target);
+    assert(nucleusSweepStep(&s, ~0ULL - 10, &target) == 0);
+    nucleusSweepRaster(&s, ~0ULL - 1);
+    assert(nucleusSweepStep(&s, ~0ULL, &target) == -1 && !target);
+    for (i = 0; i < 2; ++i) {
+        s = (struct nucleus_sweep){0};
+        assert(nucleusSweepStep(&s, 1, &target) == 0);
+        nucleusSweepRaster(&s, 100);
+        assert(nucleusSweepStep(&s, 7812073 + i, &target) == 2);
+        assert(target == 7812073);
+    }
+}
+
 int main(void)
 {
     struct nucleus_slot slots[2] = {0};
@@ -10,10 +57,7 @@ int main(void)
     unsigned int done[] = {2u<<30, 32, 8, 2u<<30, 32, 8};
     unsigned int i;
 
-    assert(!nucleusProbeThreshold(0));
-    assert(nucleusProbeThreshold(1ULL << 32) == (1ULL << 32) + 12000000);
-    assert(nucleusProbeThreshold(~0ULL - 12000000) == ~0ULL);
-    assert(!nucleusProbeThreshold(~0ULL - 11999999));
+    sweep();
 
     assert(nucleusInBlank(978624, 1000000, 299943, 333333));
     assert(!nucleusInBlank(966610, 1000000, 299943, 333333));

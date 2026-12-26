@@ -7,12 +7,12 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 
 ## Implementation series
 
-Research Candidates 1–21 established the baseline. The current pair is
-Research Candidate 21, revision `1fa990c`, package `620.85.02.nucleus21`.
-The next proposed build is **Implementation Candidate 1**. Use
-`620.85.02.nucleus22` for that build. Advance the suffix in
+**Implementation Candidate 1** uses `620.85.02.nucleus22`.
+Keep Research Candidate 21, revision `1fa990c`, package
+`620.85.02.nucleus21` as the baseline. Advance the suffix in
 [`build`](build) and [`dkms.conf`](dkms.conf) together when preparing
-the build. Keep the current package unchanged until then.
+each subsequent build. Verify both build IDs even when both source
+versions match the previous pair.
 
 The [implementation plan](https://github.com/nucleus-os/nucleus/blob/8cbfa901ab5f17ad0be7bd62ffc9df02ce6dd887/docs/desktop/compositor/nvidia-display-driver-plan.md)
 owns sequencing and exit criteria. The [research baseline](https://github.com/nucleus-os/nucleus/blob/8cbfa901ab5f17ad0be7bd62ffc9df02ce6dd887/docs/graphics/native-render-qualification.md#nvidia-display-baseline)
@@ -337,7 +337,7 @@ skipped fixture can leave the request armed. Clear it before any other run.
 | 3 | Low-power frame count, LOADV count, success mask (require 3) |
 | 4 | RM vblank count without the low latency hint |
 | 5 | RM vblank count with the low latency hint |
-| 7 | Probe 1 with one bounded primary flip threshold, reported as CRC |
+| 7 | Probe 1 with the bounded primary threshold sweep, reported as CRC |
 
 Phase 15 begins one device experiment. Phase 17 ends it with sample
 count and result (0 completed, -1 invalidated, -2 setup failure).
@@ -385,19 +385,28 @@ the engine later. Never assign a presentation time from this bracket.
 
 Probe 7 uses the probe 1 CRC format and lifetime. Only arm it for a
 static desktop with one primary and no overlays on the measured fixed
-4K 120 Hz mode. During capture the first eligible kernel flip gets one
-12 ms PTIMER threshold before ordinary NVKMS validation. There is no
+4K 120 Hz mode. During capture at most 37 eligible kernel flips
+alternate untimed controls with 18 threshold attempts. There is no
 userspace timer argument. Modesets, test-only requests, HeadSurface,
 VRR, tearing, multiple heads in a request and dirty secondary layers
-cannot consume the attempt. The next ordinary request carries no delay.
+cannot consume a step. The deadline lives only in the temporary request.
 
-Require exactly one phase 34 with nonzero `cal_gpu_ns` and
-`layer_timer = cal_gpu_ns + 12000000`. A failed RM query consumes the
-attempt and leaves the flip untimed. Phase 35 records C3 window DMA
-programming during probes, with the requested timer and present control
-in value A. Verify the threshold reaches the window and clears on the
-next flip. Check the actual raster, layer start and CRC transitions
-independently. Reject missing, early or ambiguous results.
+Phase 34 records the zero-based step in `sample_index` and the RM
+PTIMER read in `cal_gpu_ns`. Even steps are controls (result 0).
+The first fresh calibrated raster after the control read anchors the
+following odd step. Require its `raster_timer` to match the control
+image's observed start raster. Center the sweep one period later at the
+measured BEGUN offset, 8,333,333 − 21,360 ns from that anchor.
+Apply offsets −500, +500, −100, +100, −20, +20, −2, +2 µs twice,
+then −500 and +500 µs for the late controls.
+
+Result 1 requests the threshold in `layer_timer`. Result 2 preserves
+an expired target for analysis and leaves the flip untimed. Result −1
+consumes an invalid sample without programming a delay. Phase 35 records
+the window timer in `layer_timer` and present control in value A.
+Verify bit 8 and the timer clear on every untimed flip. Reject missing
+or inconsistent steps. Check layer starts, fence timing and CRC
+transitions independently. No callback predicts an actual latch.
 
 ## Idle and retrace continuity
 
@@ -585,7 +594,7 @@ successful commit and visual inspection before drawing conclusions.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-three local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-four local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -613,9 +622,10 @@ no upstream submission recorded.
 | 480c4a8 | Deliver a separate primary image event to requesting atomic clients. |
 | 6f4e55e | Bound the selected RM clock interval independently of control overhead. |
 | 71ebe86 | Trace the cursor channel and test one bounded GPU threshold during a CRC capture. |
+| a39f92f | Sweep timer thresholds around the next primary start using an untimed control. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
 start at the base and cherry-pick the commits in table order. Compare
-the resulting tree with `git diff --exit-code 71ebe86 HEAD -- kernel-open src`.
+the resulting tree with `git diff --exit-code a39f92f HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
