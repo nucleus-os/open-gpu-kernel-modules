@@ -2102,6 +2102,7 @@ unsigned long long nvNucleusBegin(const void *owner, const void *config,
             }
             head->id = id;
             head->config = config;
+            head->submitter = current;
             memcpy(head->fb, images->fb[h], sizeof(head->fb));
         }
     }
@@ -2128,6 +2129,7 @@ void nvNucleusEnd(const void *owner, const void *config, unsigned long long id, 
                 for (s = 0; s < 2; s++)
                     nucleusResolve(&head->slots[l][s], id, ok);
             head->config = NULL;
+            head->submitter = NULL;
             head->id = 0;
         }
     }
@@ -2228,9 +2230,39 @@ unsigned long long nvNucleusRawNs(void)
     return ktime_get_raw_ns();
 }
 
+/* During the synchronous KAPI call, require a unique device and the
+ * primary binding made by this apply on the calling task. */
+unsigned long long nvNucleusPendingPrimary(unsigned int gpu, unsigned int head)
+{
+    struct nucleus_mapping *map;
+    unsigned long flags;
+    u64 id = 0;
+    bool found = false;
+
+    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    for (map = nucleus_mappings; map; map = map->next) {
+        struct nucleus_head *h;
+        if (map->gpu != gpu || head >= map->heads)
+            continue;
+        if (found) {
+            id = 0;
+            break;
+        }
+        found = true;
+        h = &map->head[head];
+        if (h->submitter == current && h->config && h->fb[0] &&
+            ((h->slots[0][0].id == h->id) != (h->slots[0][1].id == h->id)))
+            id = h->id;
+    }
+    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+    return id;
+}
+
 void nvNucleusRaster(struct nucleus_observation *obs)
 {
     const unsigned int gpu = obs->gpu, head = obs->head;
+    u64 primary = 0, begun = 0;
+    unsigned int starts = 0;
     struct nucleus_mapping *map, *match = NULL;
     unsigned long flags;
     unsigned int l, s;
@@ -2260,6 +2292,9 @@ void nvNucleusRaster(struct nucleus_observation *obs)
                 change = nucleusObserve(slot, words);
                 if (!l && change == NUCLEUS_BEGUN) {
                     struct nucleus_watch *w;
+                    starts++;
+                    primary = slot->id;
+                    begun = slot->begun;
                     for (w = nucleus_watches; w; w = w->next) {
                         if (w->id == slot->id && w->head == head) {
                             w->notify(w, slot->begun, obs);
@@ -2274,6 +2309,11 @@ void nvNucleusRaster(struct nucleus_observation *obs)
     }
 out:
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+    /* Return scalar evidence only after publishing both slot samples. */
+    if (starts == 1) {
+        obs->apply_id = primary;
+        obs->layer_timer = begun;
+    }
 }
 
 NvBool nvKmsKapiGetFunctionsTable

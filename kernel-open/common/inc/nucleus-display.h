@@ -73,6 +73,7 @@ struct nucleus_images {
 
 struct nucleus_head {
     const void *config;
+    const void *submitter;
     unsigned long long id;
     unsigned int fb[NUCLEUS_LAYERS];
     struct nucleus_slot slots[NUCLEUS_LAYERS][2];
@@ -98,6 +99,7 @@ void nvNucleusReset(struct nucleus_mapping *map);
 void nvNucleusPublish(struct nucleus_mapping *map);
 void nvNucleusRevoke(struct nucleus_mapping *map);
 unsigned long long nvNucleusRawNs(void);
+unsigned long long nvNucleusPendingPrimary(unsigned int gpu, unsigned int head);
 void nvNucleusRaster(struct nucleus_observation *obs);
 void nvNucleusPrimeCRC(unsigned int *first, unsigned int stride, unsigned int count);
 int nvNucleusReadCRC(struct nucleus_observation *obs, const unsigned int *entry);

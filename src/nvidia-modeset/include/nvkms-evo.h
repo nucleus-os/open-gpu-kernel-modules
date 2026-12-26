@@ -303,8 +303,9 @@ void nvNucleusStartProbe(NVDispEvoPtr pDispEvo, NvU32 head);
 void nvNucleusCancelProbe(NVDevEvoPtr pDevEvo);
 struct NvKmsFlipRequestOneHead;
 void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request);
-void nvNucleusSampleCRC(NVDispEvoPtr disp, NvU32 head, NvU32 apiHead,
-                        NvU64 raster, NvU64 active);
+struct nucleus_observation;
+void nvNucleusSampleCRC(NVDispEvoPtr disp, NvU32 head,
+                        const struct nucleus_observation *tick);
 void nvNucleusCancelSilent(NVDevEvoPtr dev);
 NvBool nvNucleusSilentC6(NVDispEvoPtr disp, NvU32 head, NvU16 line,
                          NVEvoUpdateState *update);

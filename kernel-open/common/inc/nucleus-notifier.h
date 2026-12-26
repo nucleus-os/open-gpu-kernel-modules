@@ -12,24 +12,24 @@ struct nucleus_sweep {
 };
 
 static inline void nucleusSweepRaster(struct nucleus_sweep *s,
+                                      unsigned long long id,
                                       unsigned long long raster)
 {
     if ((s->next & 1) && s->next < 2 * NUCLEUS_SWEEP_PAIRS &&
-        s->control && !s->raster && raster > s->control)
+        id && id == s->control && !s->raster)
         s->raster = raster;
 }
 
-/* Zero is an untimed control, 1 programs the window, 2 is already
- * expired and -1 means missing or inconsistent timing. Keep the original
- * threshold for analysis even when it has expired. All times are PTIMER. */
+/* Keep the accepted primary's apply ID, never a pointer to its storage.
+ * Only the raster carrying that generation's fresh BEGUN can anchor a
+ * request. The caller checks expiry separately in the calibrated clock. */
 static inline int nucleusSweepStep(struct nucleus_sweep *s,
-                                  unsigned long long gpu,
+                                  unsigned long long id,
                                   unsigned long long *threshold)
 {
     static const int offsets[] = {
         -500000, 500000, -100000, 100000, -20000, 20000, -2000, 2000
     };
-    const unsigned long long period = 8333333ULL;
     unsigned int pair = s->next / 2;
     unsigned long long delta;
 
@@ -37,18 +37,17 @@ static inline int nucleusSweepStep(struct nucleus_sweep *s,
     if (s->next > 2 * NUCLEUS_SWEEP_PAIRS)
         return -1;
     if (!(s->next++ & 1)) {
-        s->control = gpu;
+        s->control = id;
         s->raster = 0;
-        return gpu ? 0 : -1;
+        return id ? 0 : -1;
     }
-    if (!gpu || !s->raster || s->raster > gpu ||
-        s->raster - s->control > period + 100000)
+    if (!id || id == s->control || !s->raster)
         return -1;
     delta = 8333333 - 21360 + offsets[pair % 8];
     if (s->raster > ~0ULL - delta)
         return -1;
     *threshold = s->raster + delta;
-    return *threshold > gpu ? 1 : 2;
+    return 1;
 }
 
 /* Shadow ABI 1. Require a fresh start in this raster's blanking

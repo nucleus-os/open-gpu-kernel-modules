@@ -9282,9 +9282,19 @@ void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request
     obs.sample_index = probe->sweep.next;
     obs.raster_timer = (obs.sample_index & 1) ? probe->sweep.raster : 0;
     obs.cal_before_ns = nvNucleusRawNs();
-    obs.cal_gpu_ns = nvRmGetGpuTime(dev);
-    obs.cal_after_ns = nvNucleusRawNs();
-    obs.result = nucleusSweepStep(&probe->sweep, obs.cal_gpu_ns, &obs.layer_timer);
+    obs.apply_id = nvNucleusPendingPrimary(obs.gpu, api);
+    obs.result = nucleusSweepStep(&probe->sweep, obs.apply_id, &obs.layer_timer);
+    if (obs.result == 1) {
+        struct NucleusProjection p = nucleusProject(&dev->rasterClock,
+            obs.layer_timer, obs.cal_before_ns);
+        obs.projected_raw_ns = p.raw;
+        obs.clock_error_ns = p.error;
+        obs.clock_state = p.state;
+        obs.cal_after_ns = nvNucleusRawNs();
+        obs.result = nucleusDeadline(p, obs.cal_after_ns);
+    } else {
+        obs.cal_after_ns = nvNucleusRawNs();
+    }
     if (obs.result == 1)
         flip->layer[NVKMS_MAIN_LAYER].timeStamp = obs.layer_timer;
     nvNucleusTrace(&obs, NULL);
@@ -9293,10 +9303,11 @@ void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request
 /* The deferred raster callback and probe teardown hold the NVKMS lock.
  * Never wait on a write or infer that an empty entry means no scanout.
  * Bound catch-up after gaps. Only the final HAL drain validates the data. */
-void nvNucleusSampleCRC(NVDispEvoPtr disp, NvU32 head, NvU32 apiHead,
-                        NvU64 raster, NvU64 active)
+void nvNucleusSampleCRC(NVDispEvoPtr disp, NvU32 head,
+                        const struct nucleus_observation *tick)
 {
     struct NucleusProbe *probe = disp->pDevEvo->nucleusProbe;
+    const NvU64 raster = tick->raster_timer, active = tick->active_raw_ns;
     const NvU32 *base;
     struct nucleus_observation obs;
     NvU32 i;
@@ -9305,12 +9316,14 @@ void nvNucleusSampleCRC(NVDispEvoPtr disp, NvU32 head, NvU32 apiHead,
         probe->obs.probe != NUCLEUS_CRC || !raster || !nvNucleusTraceEnabled()) {
         return;
     }
-    if (probe->timed && active)
-        nucleusSweepRaster(&probe->sweep, raster);
+    if (probe->timed && active && tick->qualified_clock && !tick->value_b &&
+        tick->htotal == 4400 && tick->vtotal == 2250 && tick->pixel_hz == 1188000000 &&
+        nucleusInBlank(tick->layer_timer, raster, tick->to_active_ns, 333333))
+        nucleusSweepRaster(&probe->sweep, tick->apply_id, raster);
     base = probe->dma.cpuAddress;
     obs = probe->obs;
     obs.phase = NUCLEUS_CRC_PROGRESS;
-    obs.value_c = apiHead;
+    obs.value_c = tick->head;
     obs.raster_timer = raster;
     obs.active_raw_ns = active;
     for (i = 0; i < 4 && probe->nextCRC < NUCLEUS_CRC_LIMIT; i++) {

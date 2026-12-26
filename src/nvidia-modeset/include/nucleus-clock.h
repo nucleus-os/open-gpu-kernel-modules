@@ -194,4 +194,16 @@ static inline struct NucleusProjection nucleusProject(
         p.state = NUCLEUS_CLOCK_TRACKING;
     return p;
 }
+/* Probe 7. Only program a bounded, unambiguously future request.
+ * Preserve the exact GPU threshold. Do not round it to the CPU estimate. */
+static inline int nucleusDeadline(struct NucleusProjection p, NucleusNs now)
+{
+    if (p.state != NUCLEUS_CLOCK_FUTURE && p.state != NUCLEUS_CLOCK_TRACKING)
+        return -1;
+    if (nucleusDistance(p.raw, now) <= p.error)
+        return 3;
+    if (p.raw < now)
+        return 2;
+    return p.raw - now <= 9000000 ? 1 : -1;
+}
 #endif
