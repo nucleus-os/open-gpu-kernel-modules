@@ -10,6 +10,13 @@ int main(void)
     unsigned int done[] = {2u<<30, 32, 8, 2u<<30, 32, 8};
     unsigned int i;
 
+    assert(nucleusInBlank(978624, 1000000, 299943, 333333));
+    assert(!nucleusInBlank(966610, 1000000, 299943, 333333));
+    assert(!nucleusInBlank(1299944, 1000000, 299943, 333333));
+    assert(!nucleusInBlank(978624, 9333333, 299943, 333333));
+    assert(!nucleusInBlank(1, ~0ULL, 1, 2));
+    assert(!nucleusInBlank(0, 1, 1, 3));
+
     nucleusBind(slots, 1, 300, old);
     assert(!nucleusObserve(slots, start));
     nucleusResolve(slots, 1, 0);

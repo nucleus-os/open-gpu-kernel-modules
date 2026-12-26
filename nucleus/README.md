@@ -8,7 +8,7 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 ## Patch series
 
 The upstream base is NVIDIA tag `620.85.02` at
-`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty local patches have
+`f6913565e860631c94879f463d0f3e0a7e7da9e2`. The twenty-one local patches have
 no upstream submission recorded.
 
 | Commit | Contract |
@@ -33,12 +33,41 @@ no upstream submission recorded.
 | b7af75f | Estimate fixed-mode periods between traced raster writes without changing DRM counts. |
 | 966cb9c | Bind accepted layer images to fresh per-slot hardware start observations. |
 | b70255a | Observe live compositor CRC entries during an armed C3 capture. |
+| 480c4a8 | Deliver a separate primary image event to requesting atomic clients. |
 
 To reproduce the kernel changes in a disposable checkout of this fork,
-start at the base and cherry-pick the twenty commits in table order. Compare
-the resulting tree with `git diff --exit-code b70255a HEAD -- kernel-open src`.
+start at the base and cherry-pick the commits in table order. Compare
+the resulting tree with `git diff --exit-code 480c4a8 HEAD -- kernel-open src`.
 CI checks ancestry, the aggregate patch ID and the display module boundary.
 Review that ID whenever the series changes.
+
+## Candidate nineteen image event
+
+With immutable CRTC property `NV_NUCLEUS_IMAGE_ABI=1`, set the transient
+atomic boolean `NV_NUCLEUS_OBSERVE` on a commit with a flip event and a
+nonzero cookie. Test-only never reserves. Eight tickets per CRTC bound
+the independent observation lifetime. Rejection unwinds reservations.
+On acceptance, read both standard completion and private event
+`0x80004e01` from the submitting DRM file in either order. A ticket waits
+up to 50 ms for evidence before scheduling delivery. The event does
+not delay flip processing, signal a fence or acquire a vblank reference.
+
+The 64-byte native-endian payload includes the DRM type and length,
+64-bit cookie, four 32-bit fields (CRTC ID, status, submitted content
+layer mask and observed mask), then four 64-bit nanosecond fields
+(BEGUN and raster in GPU time, projected first active line in monotonic
+time and calibration uncertainty). Only status 1 carries a projection.
+Status 2 means no start, 3 unsupported configuration, 4 failed apply,
+5 a start outside the sampled blank and 6 unavailable clock conversion.
+There is no hardware sequence claim. The error covers the clock fit
+alone. Compare the original GPU timers with phase 28 and live checksum
+transitions before using a projection for any policy.
+
+Exercise fixed progressive 3840×2160 at 120 Hz with a single primary.
+Expect an unsupported result at modeset, on overlay transitions and
+under VRR. Verify with tracepoints disabled too. Check last-frame idle,
+detach with outstanding work, file close, reattach, reservation failure
+and simultaneous requests from independent devices.
 
 ## Candidate eighteen CRC timing
 

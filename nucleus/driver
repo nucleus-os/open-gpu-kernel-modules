@@ -36,7 +36,8 @@ def imports(path):
 DRM = "nvidia-drm"
 MODESET = "nvidia-modeset"
 PAIR = (MODESET, DRM)
-HOOKS = {"nvNucleusTrace", "nvNucleusTraceEnabled", "nvNucleusBegin", "nvNucleusEnd"}
+HOOKS = {"nvNucleusTrace", "nvNucleusTraceEnabled", "nvNucleusBegin", "nvNucleusEnd",
+         "nvNucleusUnwatch"}
 
 
 def exports(path):
@@ -68,9 +69,12 @@ def validate(directory, target):
             require(HOOKS <= provided.keys(), "Missing NVKMS trace exports")
             expected.update(provided)
         else:
+            image = candidate.read_bytes()
             require(HOOKS | {"ktime_get_snapshot_id", "ktime_get_ts64"} <= actual.keys()
-                    and b"NV_NUCLEUS_VBLANK_CLOCK\0" in candidate.read_bytes(),
-                    "Missing paired DRM trace or clock support")
+                    and all(prop in image for prop in (b"NV_NUCLEUS_VBLANK_CLOCK\0",
+                                                       b"NV_NUCLEUS_IMAGE_ABI\0",
+                                                       b"NV_NUCLEUS_OBSERVE\0")),
+                    "Missing paired DRM trace, clock or image observation support")
         print(f"{name} matched {len(actual)} imports, srcversion {field(candidate, 'srcversion')}")
 
 
