@@ -88,9 +88,12 @@ unsigned build and digest to reproduce a comparison.
 
 Save work and boot the target normally. The Nucleus module enables
 vblank by default. Leave GRUB and system modprobe configuration unchanged
-so the stock recovery kernel keeps its own defaults. For a negative
-admission test, add `nvidia-drm.vblank=0` to the target's command line
-for one boot. Nucleus should refuse NVIDIA scanout for that boot.
+so the stock recovery kernel keeps its own defaults. To test disabled
+vblank, add `nvidia-drm.vblank=0` to the target's command line for one
+boot. This pair then exposes no Nucleus CRTC properties. Check for
+[completion-only feedback](https://github.com/nucleus-os/nucleus/blob/main/docs/desktop/compositor/compositor-hardware-qualification.md#display-driver-admission)
+and GPU color conversion. This exercises the compositor fallback only.
+Use the unmodified DKMS pair to qualify stock scanout.
 
 After a normal boot, verify the loaded module from the checkout using
 the original target and recovery releases.
@@ -103,8 +106,8 @@ Verify checks module selection, build ID, versions and vblank enablement.
 Keep the build ID check even when DRM source versions match. Changes to
 the shared observation layout can change the import CRC and both binaries
 without changing DRM's reported source version.
-Check CRTC capability and physical presentation separately. Use the stock
-comparison build of Nucleus for the reference run. Record mode, clock
+Check CRTC capability and physical presentation separately. Use the same
+compositor revision for both driver runs. Record mode, clock
 policy, load, timestamp residuals, zero sequences, counter continuity and
 color state across handoff before changing scheduling. A successful boot
 alone leaves those questions open.
