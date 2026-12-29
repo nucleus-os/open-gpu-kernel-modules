@@ -30,7 +30,6 @@ extern "C" {
 
 #include "nvidia-modeset-os-interface.h"
 #include "nucleus-clock.h"
-#include "nucleus-raster.h"
 
 #include "nvctassert.h"
 #include "nv_list.h"
@@ -1331,10 +1330,6 @@ typedef struct _NVEvoDevRec {
     } apiHead[NVKMS_MAX_HEADS_PER_DISP];
 
     struct NucleusClock rasterClock;
-    struct NucleusProbe *nucleusProbe; /* serialized by the NVKMS lock */
-    nvkms_timer_handle_t *silentTimer;
-    NvU32 silentApiHead;
-    NvU32 silentHwHead;
 
     /* One-shot timer for the next raster clock observation. */
     nvkms_timer_handle_t *gpuCpuTimeDiffRefreshTimer;
@@ -2064,7 +2059,6 @@ typedef struct _NVDispApiHeadStateEvoRec {
 #define NVKMS_VBLANK_INTR_SEMAPHORE_INDEX (NVKMS_MAX_RG_SEMAPHORES_PER_HEAD - 1)
 
     struct {
-        NvU16 triggerLine;
         NvU64 triggerToActiveOffsetNs; /* Offset from RG trigger to first active line (nanoseconds) */
         NvBool configured : 1;
     } rgSemaInfo;
@@ -2111,7 +2105,6 @@ typedef struct _NVDispEvoRec {
     NVDispHeadStateEvoRec headState[NVKMS_MAX_HEADS_PER_DISP];
     NVDispApiHeadStateEvoRec apiHeadState[NVKMS_MAX_HEADS_PER_DISP];
     NVDispVblankApiHeadState vblankApiHeadState[NVKMS_MAX_HEADS_PER_DISP];
-    struct NucleusRasterPoint rasterPoint[NVKMS_MAX_HEADS_PER_DISP];
 
     NVDpyIdList vbiosDpyConfig[NVKMS_MAX_HEADS_PER_DISP];
 
@@ -3456,9 +3449,6 @@ static inline void nvAssignHwHeadsMaskApiHeadState(
 
 typedef struct _NVVblankSemControlHeadEntryRec {
     NVListRec                                listEntry;
-    NvU32                                    nucleusControlId;
-    NvU32                                    nucleusOpenerPid;
-    NvU32                                    nucleusClientType;
     NvU32                                    previousRequestCounter;
     NvU64                                    previousVblankCount;
     struct NvKmsVblankSemControlDataOneHead *pDataOneHead;

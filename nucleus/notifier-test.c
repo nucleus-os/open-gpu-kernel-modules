@@ -2,72 +2,6 @@
 #include <assert.h>
 #include "../kernel-open/common/inc/nucleus-notifier.h"
 
-static void releaseSweep(void)
-{
-    const unsigned int leads[] = {900, 250, 600, 300, 500, 350, 450, 375, 400};
-    const unsigned long long active = 1ULL << 44;
-    unsigned int i;
-    for (i = 0; i < 18; i++) {
-        unsigned int lead = nucleusReleaseLead(2 * i);
-        unsigned long long target = nucleusReleaseTime(active, lead);
-        assert(lead == leads[i % 9] * 1000);
-        assert(!nucleusReleaseLead(2 * i + 1));
-        assert(target + lead == active + 16666667);
-        assert(nucleusReleaseWait(target, active) == 16666667 - lead);
-        assert(!nucleusReleaseWait(target, target + 1));
-        assert(!nucleusReleaseWait(target, target));
-        assert(!nucleusReleaseWait(target, target - 17000001));
-    }
-    assert(!nucleusReleaseLead(36));
-    assert(!nucleusReleaseTime(active, 0));
-    assert(!nucleusReleaseTime(0, 500000));
-    assert(!nucleusReleaseTime(~0ULL - 1, 500000));
-}
-
-static void sweep(void)
-{
-    struct nucleus_sweep s = {0};
-    unsigned long long target, first = 1ULL << 40;
-    const int offsets[] = {-500000, 500000, -100000, 100000,
-                           -20000, 20000, -2000, 2000};
-    unsigned int i;
-
-    for (i = 0; i < 18; ++i) {
-        unsigned long long r = first + i * 50000000ULL;
-        unsigned long long expected = r + 8311973 + offsets[i % 8];
-        unsigned int id = 10 + i * 2;
-        assert(nucleusSweepStep(&s, id, &target) == 0 && !target);
-        /* Candidate 1 step 4 missed this refresh. A tick without its
-         * image, or another image's start, must not consume the anchor. */
-        nucleusSweepRaster(&s, 0, r - 8333312);
-        nucleusSweepRaster(&s, id - 1, r - 8333312);
-        assert(!s.raster);
-        nucleusSweepRaster(&s, id, r);
-        nucleusSweepRaster(&s, id, r + 8333333);
-        assert(s.raster == r);
-        assert(nucleusSweepStep(&s, id + 1, &target) == 1);
-        assert(target == expected);
-    }
-    assert(nucleusSweepStep(&s, first + 900000000, &target) == 0 && !target);
-    assert(nucleusSweepStep(&s, first + 910000000, &target) == -1 && !target);
-
-    s = (struct nucleus_sweep){0};
-    assert(nucleusSweepStep(&s, 1, &target) == 0);
-    assert(nucleusSweepStep(&s, 2, &target) == -1 && !target);
-    assert(nucleusSweepStep(&s, 0, &target) == -1);
-    nucleusSweepRaster(&s, 0, 100);
-    assert(nucleusSweepStep(&s, 101, &target) == -1 && !target);
-    assert(nucleusSweepStep(&s, 1, &target) == 0);
-    nucleusSweepRaster(&s, 1, 9000000);
-    assert(nucleusSweepStep(&s, 1, &target) == -1 && !target);
-    assert(nucleusSweepStep(&s, 1, &target) == 0);
-    nucleusSweepRaster(&s, 1, 1000);
-    assert(nucleusSweepStep(&s, 0, &target) == -1 && !target);
-    assert(nucleusSweepStep(&s, ~0ULL - 10, &target) == 0);
-    nucleusSweepRaster(&s, ~0ULL - 10, ~0ULL - 1);
-    assert(nucleusSweepStep(&s, ~0ULL, &target) == -1 && !target);
-}
-
 int main(void)
 {
     struct nucleus_slot slots[2] = {0};
@@ -75,9 +9,6 @@ int main(void)
     unsigned int start[] = {1u<<30, 32, 8, 1u<<30, 32, 8};
     unsigned int done[] = {2u<<30, 32, 8, 2u<<30, 32, 8};
     unsigned int i;
-
-    sweep();
-    releaseSweep();
 
     assert(nucleusInBlank(978624, 1000000, 299943, 333333));
     assert(!nucleusInBlank(966610, 1000000, 299943, 333333));

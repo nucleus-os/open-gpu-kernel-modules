@@ -416,9 +416,8 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
     struct NvKmsKapiRequestedModeSetConfig *requested_config =
         &(to_nv_atomic_state(state)->config);
     struct NvKmsKapiModeSetReplyConfig reply_config = { };
-    struct nucleus_observation obs = { .gpu = nv_dev->gpu_info.gpu_id };
     struct nucleus_images images = { };
-    bool tracing = commit && nvNucleusTraceEnabled();
+    u64 apply_id = 0;
     struct drm_crtc *crtc;
     struct drm_crtc_state *old_crtc_state, *new_crtc_state;
     int i;
@@ -444,10 +443,6 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
          * This must be done prior to converting the per-plane fences to
          * semaphore waits below.
          */
-        if (tracing) {
-            obs.phase = NUCLEUS_PREPARE;
-            nvNucleusTrace(&obs, NULL);
-        }
         ret = drm_atomic_helper_prepare_planes(dev, state);
 
         if (ret) {
@@ -455,33 +450,18 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
         }
     }
 
-    /* Fence conversion can transfer the last plane reference to a callback. */
+    /* Collect framebuffer IDs before fence conversion releases references. */
     if (commit) {
         struct drm_plane *plane;
-        struct drm_plane_state *old, *next;
-        obs.phase = NUCLEUS_APPLY;
-        if (tracing)
-            nvNucleusTrace(&obs, NULL);
-        for_each_oldnew_plane_in_state(state, plane, old, next, i) {
-            struct drm_crtc *owner = next->crtc ? next->crtc : old->crtc;
-            struct nucleus_observation layer = {
-                .phase = NUCLEUS_PLANE, .gpu = obs.gpu, .plane = plane->base.id,
-                .fb = next->fb ? next->fb->base.id : 0,
-            };
-            if (!owner || plane->type == DRM_PLANE_TYPE_CURSOR)
+        struct drm_plane_state *next;
+        for_each_new_plane_in_state(state, plane, next, i) {
+            unsigned int head, layer;
+            if (!next->crtc || !next->fb || plane->type == DRM_PLANE_TYPE_CURSOR)
                 continue;
-            layer.head = to_nv_crtc(owner)->head;
-            layer.crtc = owner->base.id;
-            layer.layer = to_nv_plane(plane)->layer_idx;
-            if (next->crtc && layer.head < NUCLEUS_HEADS && layer.layer < NUCLEUS_LAYERS)
-                images.fb[layer.head][layer.layer] = layer.fb;
-            if (!tracing)
-                continue;
-            if (next->fence) {
-                layer.fence_context = next->fence->context;
-                layer.fence_seqno = next->fence->seqno;
-            }
-            nvNucleusTrace(&layer, NULL);
+            head = to_nv_crtc(next->crtc)->head;
+            layer = to_nv_plane(plane)->layer_idx;
+            if (head < NUCLEUS_HEADS && layer < NUCLEUS_LAYERS)
+                images.fb[head][layer] = next->fb->base.id;
         }
     }
 
@@ -535,11 +515,6 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
                                              new_crtc_state);
 
             if (ret != 0) {
-                if (tracing) {
-                    obs.phase = NUCLEUS_REJECT;
-                    obs.result = ret;
-                    nvNucleusTrace(&obs, NULL);
-                }
                 return ret;
             }
         }
@@ -567,18 +542,13 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
          nv_drm_write_combine_flush();
     }
 
-    if (commit) {
-        obs.apply_id = nvNucleusBegin(nv_dev->pDevice, requested_config,
-                                       requested_config->headsMask, &images);
-    }
+    if (commit)
+        apply_id = nvNucleusBegin(nv_dev->pDevice, requested_config,
+                                  requested_config->headsMask, &images);
     ret = nvKms->applyModeSetConfig(nv_dev->pDevice, requested_config,
                                     &reply_config, commit) ? 0 : -EINVAL;
     if (commit)
-        nvNucleusEnd(nv_dev->pDevice, requested_config, obs.apply_id, !ret);
-    if (tracing) {
-        obs.phase = ret ? NUCLEUS_REJECT : NUCLEUS_ACCEPT;
-        nvNucleusTrace(&obs, NULL);
-    }
+        nvNucleusEnd(nv_dev->pDevice, requested_config, apply_id, !ret);
     if (ret) {
         return -EINVAL;
     }
@@ -699,12 +669,6 @@ int nv_drm_atomic_check(struct drm_device *dev,
     bool cursor_only_commit;
 
     bool infoframe_changed;
-    bool tracing = nvNucleusTraceEnabled();
-    struct nucleus_observation check = {
-        .gpu = to_nv_device(dev)->gpu_info.gpu_id, .phase = NUCLEUS_CHECK,
-    };
-    if (tracing)
-        nvNucleusTrace(&check, NULL);
     for_each_new_crtc_in_state(state, crtc, crtc_state, i) {
 
         /*
@@ -820,11 +784,6 @@ int nv_drm_atomic_check(struct drm_device *dev,
                                              state, false /* commit */);
 
 done:
-    if (tracing) {
-        check.phase = NUCLEUS_CHECKED;
-        check.result = ret;
-        nvNucleusTrace(&check, NULL);
-    }
     return ret;
 }
 
@@ -967,7 +926,7 @@ static void nucleus_prepare(nv_drm_atomic_state_base_t *state,
 /* Called with the mapping lock held. No DRM locks or allocation here.
  * The worker unregisters under that same lock before accessing the result. */
 static void nucleus_start(struct nucleus_watch *watch, u64 begun,
-                          const struct nucleus_observation *obs)
+                          const struct nucleus_raster *obs)
 {
     struct nucleus_ticket *t = container_of(watch, struct nucleus_ticket, watch);
     struct nucleus_packet *p = t->packet;
@@ -980,7 +939,7 @@ static void nucleus_start(struct nucleus_watch *watch, u64 begun,
     p->event.raster = obs->raster_timer;
     p->event.status = NUCLEUS_LAYOUT;
     /* Only the independently checked progressive fixed mode. */
-    if (!obs->value_b && obs->htotal == 4400 && obs->vtotal == 2250 &&
+    if (!obs->vrr && obs->htotal == 4400 && obs->vtotal == 2250 &&
         obs->pixel_hz == 1188000000ULL) {
         p->event.status = NUCLEUS_RASTER_MISS;
         if (nucleusInBlank(begun, obs->raster_timer, obs->to_active_ns, 333333)) {

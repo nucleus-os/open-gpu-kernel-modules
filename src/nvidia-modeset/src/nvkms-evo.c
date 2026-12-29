@@ -36,8 +36,6 @@
 #include "nvkms-hdmi.h"
 #include "nvkms-modepool.h"
 #include "nvkms-evo.h"
-#include "nvkms-evo3.h"
-#include <class/clc37dcrcnotif.h>
 #include "../../../kernel-open/common/inc/nucleus-display.h"
 #include "nvkms-flip.h"
 #include "nvkms-hw-flip.h"
@@ -4962,15 +4960,6 @@ CompletionNotifierEventDeferredWork(void *dataPtr, NvU32 dataU32)
 {
     NVDispFlipOccurredEventDataEvoRec *pEventData = dataPtr;
 
-    if (nvNucleusTraceEnabled()) {
-        NVDispEvoPtr disp = pEventData->pDispEvo;
-        struct nucleus_observation obs = {
-            .phase = NUCLEUS_WORK_SOURCE, .layer = NUCLEUS_WORK_FLIP,
-            .gpu = disp->pDevEvo->pSubDevices[disp->displayOwner]->gpuId,
-            .head = pEventData->apiHead, .value_a = pEventData->layer
-        };
-        nvNucleusTrace(&obs, NULL);
-    }
     nvSendFlipOccurredEventEvo(pEventData->pDispEvo, pEventData->apiHead,
                                pEventData->layer);
 }
@@ -5606,30 +5595,6 @@ void nvSuspendDevEvo(NVDevEvoRec *pDevEvo)
     nvFreeCoreChannelEvo(pDevEvo);
 }
 
-/* Keep the attempted pair even when rejection cleared the anchor. The
- * spans describe the fit AFTER the decision. No extra RM calls or timers. */
-static void TraceRasterCalibration(NVDevEvoPtr pDevEvo,
-                                   struct NucleusSample sample,
-                                   enum NucleusCalibration reason,
-                                   NvU32 status)
-{
-    if (nvNucleusTraceEnabled() && pDevEvo->pSubDevices[0] != NULL) {
-        const struct nucleus_observation obs = {
-            .phase = NUCLEUS_CALIBRATION,
-            .gpu = pDevEvo->pSubDevices[0]->gpuId,
-            .cal_reason = reason,
-            .result = status,
-            .cal_before_ns = sample.before,
-            .cal_cpu_raw_ns = sample.cpu,
-            .cal_after_ns = sample.after,
-            .cal_gpu_ns = sample.gpu,
-            .gpu_span_ns = pDevEvo->rasterClock.gpuSpan,
-            .cpu_span_ns = pDevEvo->rasterClock.cpuSpan,
-        };
-        nvNucleusTrace(&obs, NULL);
-    }
-}
-
 /*!
  * Free the EVO core channel.
  *
@@ -5642,19 +5607,8 @@ void nvFreeCoreChannelEvo(NVDevEvoPtr pDevEvo)
     NvU32 head;
 
     /* Core teardown (including suspend) ends this clock epoch. */
-    FOR_ALL_EVO_DISPLAYS(pDispEvo, dispIndex, pDevEvo) {
-        for (head = 0; head < pDevEvo->numApiHeads; head++) {
-            pDispEvo->rasterPoint[head] = (struct NucleusRasterPoint){0};
-        }
-    }
-    nvNucleusCancelSilent(pDevEvo);
-    nvNucleusCancelProbe(pDevEvo);
     nvStopGpuCpuTimeDiffRefreshTimer(pDevEvo);
-    if (pDevEvo->rasterClock.anchor.gpu) {
-        pDevEvo->rasterClock = (struct NucleusClock){0};
-        TraceRasterCalibration(pDevEvo, (struct NucleusSample){0},
-                               NUCLEUS_CAL_TEARDOWN, NVOS_STATUS_SUCCESS);
-    }
+    pDevEvo->rasterClock = (struct NucleusClock){0};
     ClearApiHeadState(pDevEvo);
 
     nvEvoCancelPostFlipIMPTimer(pDevEvo);
@@ -8902,7 +8856,6 @@ void nvUpdateGpuCpuTimeDiff(NVDevEvoPtr pDevEvo)
 {
     NV2080_CTRL_TIMER_GET_GPU_CPU_TIME_CORRELATION_INFO_PARAMS params = { 0 };
     struct NucleusSample sample = { 0 };
-    enum NucleusCalibration reason;
     NvU32 ret;
 
     params.cpuClkId = DRF_NUM(2080, _TIMER_GPU_CPU_TIME, _CPU_CLK_ID_SOURCE,
@@ -8925,8 +8878,7 @@ void nvUpdateGpuCpuTimeDiff(NVDevEvoPtr pDevEvo)
     } else {
         nvEvoLogDev(pDevEvo, EVO_LOG_WARN, "Failed to calculate GPU-CPU timer difference");
     }
-    reason = nucleusCalibrate(&pDevEvo->rasterClock, sample);
-    TraceRasterCalibration(pDevEvo, sample, reason, ret);
+    nucleusCalibrate(&pDevEvo->rasterClock, sample);
 }
 
 /*!
@@ -9226,34 +9178,14 @@ static void EvoUpdateHeadParams(const NVDispEvoRec *pDispEvo, NvU32 head,
     pDevEvo->hal->SetHeadControl(pDevEvo, pDispEvo->displayOwner, head, updateState);
 }
 
-/* One capture per device. Reserve the entire C3 notifier (32 bytes of
- * header plus 2047 eight-word entries). Reject a full output array even
- * when the HAL clamps the count. */
-#define NUCLEUS_CRC_LIMIT 256
-#define NUCLEUS_CRC_FIRST NVC37D_NOTIFIER_CRC_CRC_ENTRY0_11
-#define NUCLEUS_CRC_STRIDE (NVC37D_NOTIFIER_CRC_CRC_ENTRY1_21 - \
-                            NVC37D_NOTIFIER_CRC_CRC_ENTRY0_13)
-struct NucleusProbe {
-    NVDispEvoPtr disp;
-    NvBool timed;
-    NvBool submission;
-    struct nucleus_sweep sweep;
-    NvU32 displayId;
-    NvU32 nextCRC;
-    nvkms_timer_handle_t *timer;
-    NVEvoDma dma;
-    struct NvKmsDpyCRC32 *entries;
-    struct nucleus_observation obs;
-};
-
 /* DRM runs a validation flip under the modeset locks for every real
  * commit too. Bound the hardware wait there. A caller descheduled after
  * validation must still submit the same absolute threshold, even if the
  * threshold has since passed. Never turn it into a fresh relative wait. */
-NvBool nvNucleusCheckTime(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request)
+NvBool nvNucleusCheckTime(NVDevEvoPtr dev, const struct NvKmsFlipRequestOneHead *request)
 {
     NVDispEvoPtr disp = dev->pDispEvo[0];
-    struct NvKmsFlipCommonParams *flip = &request->flip;
+    const struct NvKmsFlipCommonParams *flip = &request->flip;
     const NvU32 api = request->head;
     NvU32 head, i;
     if (!disp || !nvApiHeadIsActive(disp, api) || disp->pHsChannel[api] ||
@@ -9281,303 +9213,6 @@ NvBool nvNucleusCheckTime(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *reque
     return FALSE;
 }
 
-/* Serialized with the raster callback and CRC teardown by the NVKMS
- * lock. Only the temporary request carries a hardware deadline. */
-void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request)
-{
-    struct NucleusProbe *probe = dev->nucleusProbe;
-    const NvU32 api = request->head;
-    const NvU32 head = probe->obs.head;
-    NVDispEvoPtr disp = probe->disp;
-    const NVHwModeTimingsEvo *t = &disp->headState[head].timings;
-    struct NvKmsFlipCommonParams *flip = &request->flip;
-    struct nucleus_observation obs;
-    NvU32 i;
-
-    if ((!probe->timed && !probe->submission) || probe->sweep.next > 2 * NUCLEUS_SWEEP_PAIRS ||
-        !nvNucleusTraceEnabled() ||
-        disp != dev->pDispEvo[0] || !nvApiHeadIsActive(disp, api) ||
-        disp->apiHeadState[api].hwHeadsMask != NVBIT(head) ||
-        disp->pHsChannel[api] || disp->apiHeadState[api].vrr.active ||
-        flip->allowVrr || t->rasterSize.x != 4400 || t->rasterSize.y != 2250 ||
-        t->pixelClockHz != 1188000000 ||
-        !dev->head[head].layer[NVKMS_MAIN_LAYER] ||
-        dev->head[head].layer[NVKMS_MAIN_LAYER]->caps.validTimeStampBits != 64 ||
-        !flip->layer[NVKMS_MAIN_LAYER].surface.specified ||
-        !flip->layer[NVKMS_MAIN_LAYER].surface.handle[0] ||
-        flip->layer[NVKMS_MAIN_LAYER].tearing || flip->layer[NVKMS_MAIN_LAYER].timeStamp) {
-        return;
-    }
-    for (i = 0; i < ARRAY_LEN(flip->layer); i++) {
-        if (i != NVKMS_MAIN_LAYER && nvIsLayerDirty(flip, i)) {
-            return;
-        }
-    }
-    obs = probe->obs;
-    obs.phase = NUCLEUS_THRESHOLD;
-    obs.sample_index = probe->sweep.next;
-    obs.raster_timer = (obs.sample_index & 1) ? probe->sweep.raster : 0;
-    obs.cal_before_ns = nvNucleusRawNs();
-    if (probe->submission) {
-        obs.probe = NUCLEUS_SUBMISSION_CRC;
-        obs.value_a = nucleusReleaseLead(obs.sample_index);
-        nvNucleusCancelRelease(probe->sweep.control);
-    }
-    obs.apply_id = nvNucleusPendingPrimary(obs.gpu, api,
-                                          probe->submission ? obs.value_a : 0);
-    obs.result = nucleusSweepStep(&probe->sweep, obs.apply_id, &obs.layer_timer);
-    if (probe->submission) {
-        obs.layer_timer = 0;
-        obs.cal_after_ns = nvNucleusRawNs();
-    } else if (obs.result == 1) {
-        struct NucleusProjection p = nucleusProject(&dev->rasterClock,
-            obs.layer_timer, obs.cal_before_ns);
-        obs.projected_raw_ns = p.raw;
-        obs.clock_error_ns = p.error;
-        obs.clock_state = p.state;
-        obs.cal_after_ns = nvNucleusRawNs();
-        obs.result = nucleusDeadline(p, obs.cal_after_ns);
-    } else {
-        obs.cal_after_ns = nvNucleusRawNs();
-    }
-    if (probe->timed && obs.result == 1)
-        flip->layer[NVKMS_MAIN_LAYER].timeStamp = obs.layer_timer;
-    nvNucleusTrace(&obs, NULL);
-}
-
-/* The deferred raster callback and probe teardown hold the NVKMS lock.
- * Never wait on a write or infer that an empty entry means no scanout.
- * Bound catch-up after gaps. Only the final HAL drain validates the data. */
-void nvNucleusSampleCRC(NVDispEvoPtr disp, NvU32 head,
-                        const struct nucleus_observation *tick)
-{
-    struct NucleusProbe *probe = disp->pDevEvo->nucleusProbe;
-    const NvU64 raster = tick->raster_timer, active = tick->active_raw_ns;
-    const NvU32 *base;
-    struct nucleus_observation obs;
-    NvU32 i;
-
-    if (!probe || probe->disp != disp || probe->obs.head != head ||
-        probe->obs.probe != NUCLEUS_CRC || !raster || !nvNucleusTraceEnabled()) {
-        return;
-    }
-    if ((probe->timed || probe->submission) && active && tick->qualified_clock && !tick->value_b &&
-        tick->htotal == 4400 && tick->vtotal == 2250 && tick->pixel_hz == 1188000000 &&
-        nucleusInBlank(tick->layer_timer, raster, tick->to_active_ns, 333333))
-        nucleusSweepRaster(&probe->sweep, tick->apply_id, raster);
-    base = probe->dma.cpuAddress;
-    obs = probe->obs;
-    obs.phase = NUCLEUS_CRC_PROGRESS;
-    obs.value_c = tick->head;
-    obs.raster_timer = raster;
-    obs.active_raw_ns = active;
-    for (i = 0; i < 4 && probe->nextCRC < NUCLEUS_CRC_LIMIT; i++) {
-        obs.sample_index = probe->nextCRC;
-        if (!nvNucleusReadCRC(&obs, base + NUCLEUS_CRC_FIRST +
-                                   probe->nextCRC * NUCLEUS_CRC_STRIDE)) {
-            break;
-        }
-        probe->nextCRC++;
-    }
-}
-
-static void SampleNucleusCounter(struct NucleusProbe *probe, NvU32 index)
-{
-    NVDevEvoPtr dev = probe->disp->pDevEvo;
-    struct nucleus_observation obs = probe->obs;
-    NvU32 client = nvEvoGlobal.clientHandle;
-    NvU32 handle = dev->displayCommonHandle;
-
-    obs.phase = NUCLEUS_PROBE_SAMPLE;
-    obs.sample_index = index;
-    obs.cal_before_ns = nvNucleusRawNs();
-    switch (obs.probe) {
-    case NUCLEUS_RASTER_POSITION: {
-        NV0073_CTRL_SYSTEM_GET_RASTER_FRAME_LINE_PIXEL_PARAMS p = {0};
-        p.displayCount = 1;
-        p.displays[0].displayId = probe->displayId;
-        obs.result = nvRmApiControl(client, handle,
-            NV0073_CTRL_CMD_SYSTEM_GET_RASTER_FRAME_LINE_PIXEL, &p, sizeof(p));
-        obs.value_a = p.displays[0].frame;
-        obs.value_b = p.displays[0].line;
-        obs.value_c = p.displays[0].pixel;
-        break;
-    }
-    case NUCLEUS_POWER_STATS: {
-        NV0073_CTRL_DISP_LPWR_FEATURE_PARAMETER_GET_PARAMS p = {0};
-        p.displayId = probe->displayId;
-        p.listSize = 2;
-        p.list[0].feature.featureId = p.list[1].feature.featureId =
-            NV0073_CTRL_DISP_LPWR_FEATURE_ID_GEN_STATS;
-        p.list[0].param.paramId =
-            NV0073_CTRL_DISP_LPWR_PARAMETER_ID_GEN_STATS_FRAME_COUNTER;
-        p.list[1].param.paramId =
-            NV0073_CTRL_DISP_LPWR_PARAMETER_ID_GEN_STATS_LOADV_COUNTER;
-        obs.result = nvRmApiControl(client, handle,
-            NV0073_CTRL_CMD_DISP_LPWR_FEATURE_PARAMETER_GET, &p, sizeof(p));
-        obs.value_a = p.list[0].param.val;
-        obs.value_b = p.list[1].param.val;
-        obs.value_c = (p.list[0].param.flag & 1) | ((p.list[1].param.flag & 1) << 1);
-        break;
-    }
-    default: {
-        NV0073_CTRL_SYSTEM_GET_VBLANK_COUNTER_PARAMS p = {0};
-        p.head = obs.head;
-        p.lowLatencyHint = obs.probe == NUCLEUS_RM_LOW;
-        obs.result = nvRmApiControl(client, handle,
-            NV0073_CTRL_CMD_SYSTEM_GET_VBLANK_COUNTER, &p, sizeof(p));
-        obs.value_a = p.verticalBlankCounter;
-        break;
-    }
-    }
-    obs.cal_after_ns = nvNucleusRawNs();
-    nvNucleusTrace(&obs, NULL);
-}
-
-static void EndNucleusProbe(NVDevEvoPtr dev, NvBool completed)
-{
-    struct NucleusProbe *probe = dev->nucleusProbe;
-    struct nucleus_observation obs;
-
-    if (!probe) {
-        return;
-    }
-    dev->nucleusProbe = NULL;
-    if (probe->submission)
-        nvNucleusCancelRelease(probe->sweep.control);
-    nvkms_free_timer(probe->timer);
-    obs = probe->obs;
-    if (obs.probe == NUCLEUS_CRC) {
-        NVEvoUpdateState update = {0};
-        NvU32 count = 0;
-        CRC32NotifierCrcOut out = {
-            .compositorCrc32 = probe->entries,
-            .rasterGeneratorCrc32 = probe->entries + NUCLEUS_CRC_LIMIT,
-            .outputCrc32 = probe->entries + 2 * NUCLEUS_CRC_LIMIT,
-        };
-        obs.phase = NUCLEUS_CRC_STOPPING;
-        nvNucleusTrace(&obs, NULL);
-        dev->hal->StopCRC32Capture(dev, obs.head, &update);
-        nvEvoUpdateAndKickOff(probe->disp, TRUE, &update, TRUE);
-        if (!dev->hal->QueryCRC32(dev, &probe->dma, NUCLEUS_CRC_LIMIT,
-                                  &out, &count) || !count ||
-            count >= NUCLEUS_CRC_LIMIT) {
-            completed = FALSE;
-        }
-        if (completed) {
-            for (NvU32 i = 0; i < count; i++) {
-                obs.phase = NUCLEUS_PROBE_SAMPLE;
-                obs.sample_index = i;
-                obs.value_a = out.compositorCrc32[i].value;
-                obs.value_b = out.rasterGeneratorCrc32[i].value;
-                obs.value_c = out.outputCrc32[i].value;
-                nvNucleusTrace(&obs, NULL);
-            }
-        }
-        obs = probe->obs;
-        obs.sample_index = count;
-        nvRmFreeEvoDma(dev, &probe->dma);
-        nvFree(probe->entries);
-    } else if (completed && nvNucleusTraceEnabled()) {
-        SampleNucleusCounter(probe, 1);
-        obs.sample_index = 2;
-    } else {
-        completed = FALSE;
-    }
-    obs.phase = NUCLEUS_PROBE_END;
-    obs.result = completed ? 0 : -1;
-    nvNucleusTrace(&obs, NULL);
-    nvFree(probe);
-}
-
-void nvNucleusCancelProbe(NVDevEvoPtr dev)
-{
-    EndNucleusProbe(dev, FALSE);
-}
-
-static void NucleusProbeTimer(void *data, NvU32 unused)
-{
-    EndNucleusProbe(data, TRUE);
-}
-
-void nvNucleusStartProbe(NVDispEvoPtr disp, NvU32 head)
-{
-    NVDevEvoPtr dev = disp->pDevEvo;
-    NVConnectorEvoPtr connector = disp->headState[head].pConnectorEvo;
-    struct NucleusProbe *probe;
-    NvU32 gpu, kind;
-
-    if (dev->silentTimer || dev->nucleusProbe || dev->numSubDevices != 1 || !connector ||
-        !dev->core || dev->hal->QueryCRC32 != nvEvoQueryHeadCRC32_C3) {
-        return;
-    }
-    gpu = dev->pSubDevices[0]->gpuId;
-    kind = nvNucleusTakeProbe(gpu);
-    if (!kind) {
-        return;
-    }
-    probe = nvCalloc(1, sizeof(*probe));
-    if (!probe) {
-        return;
-    }
-    probe->disp = disp;
-    /* Preserve ordinary CRC collection and analysis for the timed run. */
-    if (kind == NUCLEUS_TIMED_CRC || kind == NUCLEUS_SUBMISSION_CRC) {
-        probe->timed = kind == NUCLEUS_TIMED_CRC;
-        probe->submission = kind == NUCLEUS_SUBMISSION_CRC;
-        kind = NUCLEUS_CRC;
-    }
-    probe->displayId = nvDpyIdToNvU32(connector->displayId);
-    probe->obs = (struct nucleus_observation) {
-        .phase = NUCLEUS_PROBE_BEGIN, .gpu = gpu, .head = head,
-        .probe = kind, .value_a = probe->displayId,
-    };
-    nvNucleusTrace(&probe->obs, NULL);
-    /* Leave time for both DRM interrupt shutoff and the RM query's
-     * callback budget to expire. Check actual gaps in the trace. */
-    probe->timer = nvkms_alloc_timer(NucleusProbeTimer, dev, 0,
-                                     kind == NUCLEUS_CRC ? 1000000 : 9000000);
-    if (!probe->timer) {
-        goto fail;
-    }
-    if (kind == NUCLEUS_CRC) {
-        NVEvoUpdateState update = {0};
-        probe->entries = nvCalloc(3 * NUCLEUS_CRC_LIMIT, sizeof(*probe->entries));
-        if (!probe->entries ||
-            !nvRmAllocEvoDma(dev, &probe->dma, 65536 - 1,
-                             DRF_DEF(OS03, _FLAGS, _TYPE, _NOTIFIER))) {
-            goto fail;
-        }
-        if (dev->hal->BindSurfaceDescriptor(dev, dev->core,
-                &probe->dma.surfaceDesc) != NVOS_STATUS_SUCCESS) {
-            nvRmFreeEvoDma(dev, &probe->dma);
-            goto fail;
-        }
-        ct_assert(NUCLEUS_CRC_FIRST + (NUCLEUS_CRC_LIMIT - 1) *
-                  NUCLEUS_CRC_STRIDE < 65536 / sizeof(NvU32));
-        nvNucleusPrimeCRC((NvU32 *)probe->dma.cpuAddress + NUCLEUS_CRC_FIRST,
-                          NUCLEUS_CRC_STRIDE, NUCLEUS_CRC_LIMIT);
-        dev->hal->StartCRC32Capture(dev, &probe->dma, connector,
-            disp->headState[head].timings.protocol, connector->or.primary,
-            head, &update);
-        nvEvoUpdateAndKickOff(disp, TRUE, &update, TRUE);
-        probe->obs.phase = NUCLEUS_CRC_ARMED;
-        nvNucleusTrace(&probe->obs, NULL);
-    } else {
-        SampleNucleusCounter(probe, 0);
-    }
-    dev->nucleusProbe = probe;
-    return;
-
-fail:
-    probe->obs.phase = NUCLEUS_PROBE_END;
-    probe->obs.result = -2;
-    nvNucleusTrace(&probe->obs, NULL);
-    nvkms_free_timer(probe->timer);
-    nvFree(probe->entries);
-    nvFree(probe);
-}
-
 //
 // nvReadCRC32Evo()
 // Returns the last CRC32 value
@@ -9594,9 +9229,6 @@ NvBool nvReadCRC32Evo(NVDispEvoPtr pDispEvo, NvU32 head,
     NvBool res = TRUE;
     NvBool found = FALSE;
     NvU32 ret;
-
-    /* A second client must never overwrite a live notifier binding. */
-    nvNucleusCancelProbe(pDevEvo);
 
     // Look up the head connector
     nvListForEachEntry(pConnectorEvo,

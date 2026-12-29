@@ -27,7 +27,6 @@
 #include "nvidia-drm-helper.h"
 #include "nvidia-drm-priv.h"
 #include "nvidia-drm-crtc.h"
-#include "nucleus-display.h"
 #include "nvidia-drm-plane-lut.h"
 #include "nvidia-drm-connector.h"
 #include "nvidia-drm-encoder.h"
@@ -3328,9 +3327,6 @@ static void nv_drm_crtc_vblank_callback(NvU64 param1, NvU64 param2)
     struct nv_drm_crtc *nv_crtc = (void*)(NvUPtr)param1;
     struct drm_crtc *crtc = &nv_crtc->base;
     struct drm_device *dev = crtc->dev;
-    struct nucleus_observation obs;
-    const bool tracing = nvNucleusTraceEnabled();
-    bool handled;
     unsigned long irqflags;
 
     spin_lock_irqsave(&dev->vblank_time_lock, irqflags);
@@ -3339,70 +3335,14 @@ static void nv_drm_crtc_vblank_callback(NvU64 param1, NvU64 param2)
     nv_crtc->last_vblank_time = nv_drm_monotonic_vblank_ns(param2);
 #endif
 
-    /* Observe only. Do not request a vblank reference, query a hardware
-     * counter or recalculate the mode. The core can change state between
-     * this snapshot and handling, so retain its return value and result. */
-    if (tracing) {
-        const struct drm_vblank_crtc *vbl = drm_crtc_vblank_crtc(crtc);
-
-        obs = (struct nucleus_observation) {
-            .phase = NUCLEUS_DRM_VBLANK,
-            .gpu = to_nv_device(dev)->gpu_info.gpu_id,
-            .head = nv_crtc->head,
-            .crtc = crtc->base.id,
-            .drm_pipe = drm_crtc_index(crtc),
-            .active_raw_ns = param2,
-            .drm_frame_ns = READ_ONCE(vbl->framedur_ns),
-            .drm_line_ns = READ_ONCE(vbl->linedur_ns),
-            .drm_counter_mask = READ_ONCE(vbl->max_vblank_count) ?:
-                                READ_ONCE(dev->max_vblank_count),
-            .drm_counter_hook = crtc->funcs->get_vblank_counter != NULL,
-            .drm_inmodeset = READ_ONCE(vbl->inmodeset),
-            .drm_before = drm_crtc_vblank_count(crtc),
-            .drm_previous_ns = ktime_to_ns(vbl->time),
-            .drm_first = !nv_crtc->vblank_intr_fired,
-#if defined(NV_DRM_CRTC_FUNCS_HAS_GET_VBLANK_TIMESTAMP)
-            .drm_offered_ns = nv_crtc->last_vblank_time,
-#endif
-        };
-    }
     spin_unlock_irqrestore(&dev->vblank_time_lock, irqflags);
 
-    handled = drm_handle_vblank(crtc->dev, drm_crtc_index(crtc));
+    drm_handle_vblank(crtc->dev, drm_crtc_index(crtc));
 
     spin_lock_irqsave(&dev->vblank_time_lock, irqflags);
     /* Mark that a vblank interrupt has fired */
     nv_crtc->vblank_intr_fired = true;
     spin_unlock_irqrestore(&dev->vblank_time_lock, irqflags);
-
-    if (tracing) {
-        ktime_t stored;
-
-        obs.result = handled;
-        obs.drm_after = drm_crtc_vblank_count_and_time(crtc, &stored);
-        obs.drm_stored_ns = ktime_to_ns(stored);
-        nvNucleusTrace(&obs, NULL);
-    }
-}
-
-static void nv_drm_trace_registration(struct nv_drm_crtc *nv_crtc, int state)
-{
-    struct drm_crtc *crtc = &nv_crtc->base;
-
-    if (nvNucleusTraceEnabled()) {
-        ktime_t stored;
-        struct nucleus_observation obs = {
-            .phase = NUCLEUS_REGISTRATION,
-            .gpu = to_nv_device(crtc->dev)->gpu_info.gpu_id,
-            .head = nv_crtc->head,
-            .crtc = crtc->base.id,
-            .drm_pipe = drm_crtc_index(crtc),
-            .result = state,
-        };
-        obs.drm_after = drm_crtc_vblank_count_and_time(crtc, &stored);
-        obs.drm_stored_ns = ktime_to_ns(stored);
-        nvNucleusTrace(&obs, NULL);
-    }
 }
 
 static void nv_drm_vblank_enable_fn(void *t)
@@ -3422,13 +3362,11 @@ static void nv_drm_vblank_enable_fn(void *t)
     nv_crtc->vblank_intr_fired = false;
     spin_unlock_irqrestore(&dev->vblank_time_lock, irqflags);
 
-    nv_drm_trace_registration(nv_crtc, 1);
     if (nv_crtc->vblankIntrCallback == NULL) {
         nv_crtc->vblankIntrCallback =
             nvKms->registerVblankIntrCallback(nv_dev->pDevice, nv_crtc->head,
                 nv_drm_crtc_vblank_callback, (NvU64)(NvUPtr)nv_crtc);
     }
-    nv_drm_trace_registration(nv_crtc, nv_crtc->vblankIntrCallback ? 2 : -1);
 
     mutex_unlock(&nv_crtc->vblank_q_lock);
 }
@@ -3448,7 +3386,6 @@ static void nv_drm_vblank_disable_fn(void *t)
         nv_crtc->vblankIntrCallback = NULL;
     }
 
-    nv_drm_trace_registration(nv_crtc, 0);
     /* Clear timestamp and flag when callback is actually unregistered */
     spin_lock_irqsave(&dev->vblank_time_lock, irqflags);
 #if defined(NV_DRM_CRTC_FUNCS_HAS_GET_VBLANK_TIMESTAMP)

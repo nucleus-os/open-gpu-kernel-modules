@@ -835,20 +835,6 @@ void nvkms_log(const int level, const char *gpuPrefix, const char *msg)
            levelString, NVKMS_LOG_PREFIX, levelPrefix, gpuPrefix, msg);
 }
 
-/* Record queue attempts before waking the worker. Kernel event queue
- * changes can coalesce. Only timer items have a one-to-one cookie. */
-static void nucleus_work(unsigned int phase, unsigned int kind,
-                         unsigned int cookie, int cancelled)
-{
-    if (nvNucleusTraceEnabled()) {
-        struct nucleus_observation obs = {
-            .phase = phase, .value_a = kind, .value_b = cookie,
-            .value_c = !!in_interrupt(), .result = cancelled
-        };
-        nvNucleusTrace(&obs, NULL);
-    }
-}
-
 void
 nvkms_event_queue_changed(nvkms_per_open_handle_t *pOpenKernel,
                           NvBool eventsAvailable)
@@ -868,7 +854,6 @@ nvkms_event_queue_changed(nvkms_per_open_handle_t *pOpenKernel,
             break;
         case NVKMS_CLIENT_KERNEL_SPACE:
             if (eventsAvailable) {
-                nucleus_work(NUCLEUS_WORK_QUEUE, 0, 0, 0);
                 nv_kthread_q_schedule_q_item(
                     &nvkms_kthread_q,
                     &popen->u.kernel.events.nv_kthread_q_item);
@@ -1045,7 +1030,6 @@ struct nvkms_timer_t {
     nvkms_timer_proc_t *proc;
     void *dataPtr;
     NvU32 dataU32;
-    unsigned int nucleus_cookie;
     struct list_head timers_list;
 };
 
@@ -1100,8 +1084,6 @@ static void nvkms_kthread_q_callback(void *arg)
         dataPtr = timer->dataPtr;
     }
 
-    nucleus_work(NUCLEUS_WORK_RUN, 1 + timer->isRefPtr + 2 * timer->kernel_timer_created,
-                 timer->nucleus_cookie, timer->cancel);
     if (!timer->cancel) {
         timer->proc(dataPtr, timer->dataU32);
         timer->complete = NV_TRUE;
@@ -1130,22 +1112,10 @@ static void nvkms_queue_work(nv_kthread_q_t *q, nv_kthread_q_item_t *q_item)
     WARN_ON(!ret);
 }
 
-static void nucleus_queue_timer(struct nvkms_timer_t *timer)
-{
-    static atomic_t next_cookie = ATOMIC_INIT(0);
-
-    if (nvNucleusTraceEnabled()) {
-        timer->nucleus_cookie = atomic_inc_return(&next_cookie);
-        nucleus_work(NUCLEUS_WORK_QUEUE, 1 + timer->isRefPtr + 2 * timer->kernel_timer_created,
-                     timer->nucleus_cookie, 0);
-    }
-    nvkms_queue_work(&nvkms_kthread_q, &timer->nv_kthread_q_item);
-}
-
 static void _nvkms_timer_callback_internal(struct nvkms_timer_t *nvkms_timer)
 {
     /* In softirq context, so schedule nvkms_kthread_q_callback(). */
-    nucleus_queue_timer(nvkms_timer);
+    nvkms_queue_work(&nvkms_kthread_q, &nvkms_timer->nv_kthread_q_item);
 }
 
 /*
@@ -1192,7 +1162,7 @@ nvkms_init_timer(struct nvkms_timer_t *timer, nvkms_timer_proc_t *proc,
 
     if (usec == 0) {
         timer->kernel_timer_created = NV_FALSE;
-        nucleus_queue_timer(timer);
+        nvkms_queue_work(&nvkms_kthread_q, &timer->nv_kthread_q_item);
     } else {
         timer_setup(&timer->kernel_timer, nvkms_timer_callback_typed_data, 0);
 
@@ -1468,7 +1438,6 @@ static void nvkms_kapi_event_kthread_q_callback(void *arg)
 {
     struct NvKmsKapiDevice *device = arg;
 
-    nucleus_work(NUCLEUS_WORK_RUN, 0, 0, 0);
     nvKmsKapiHandleEventQueueChange(device);
 }
 
@@ -1960,42 +1929,6 @@ static void nvkms_read_config_file_locked(void)
  * NVKMS KAPI functions
  ************************************************************************/
 
-#define CREATE_TRACE_POINTS
-#include "nucleus-trace.h"
-#undef CREATE_TRACE_POINTS
-
-/* Root arms one experiment for a traced checksum or final raster unsubscribe.
- * Pack the GPU id above the low byte so selection is atomic on x86-64. */
-static unsigned long nucleus_probe;
-module_param(nucleus_probe, ulong, 0644);
-MODULE_PARM_DESC(nucleus_probe, "One-shot (GPU id << 8) | display probe number");
-
-int nvNucleusTakeSilent(unsigned int gpu)
-{
-    const unsigned long request = ((unsigned long)gpu << 8) | NUCLEUS_SILENT;
-    return READ_ONCE(nucleus_probe) == request && nvNucleusTraceEnabled() &&
-           cmpxchg(&nucleus_probe, request, 0UL) == request;
-}
-
-unsigned int nvNucleusTakeProbe(unsigned int gpu)
-{
-    unsigned long request = READ_ONCE(nucleus_probe);
-    unsigned int kind = request & 255;
-
-    if ((request >> 8) != gpu || kind < NUCLEUS_CRC ||
-        (kind > NUCLEUS_RM_LOW && kind != NUCLEUS_TIMED_CRC &&
-         kind != NUCLEUS_SUBMISSION_CRC) ||
-        !nvNucleusTraceEnabled())
-        return 0;
-    return cmpxchg(&nucleus_probe, request, 0UL) == request ? kind : 0;
-}
-
-int nvNucleusTraceEnabled(void)
-{
-    return trace_nucleus_display_enabled();
-}
-EXPORT_SYMBOL_GPL(nvNucleusTraceEnabled);
-
 static void nucleusRead(const void *slot, u32 words[6])
 {
     const u32 *p = slot;
@@ -2011,41 +1944,6 @@ static void nucleusRead(const void *slot, u32 words[6])
     words[5] = READ_ONCE(p[3]);
     dma_rmb();
     words[3] = READ_ONCE(p[0]);
-}
-
-void nvNucleusTrace(const struct nucleus_observation *obs, const void *slot)
-{
-    u32 words[6] = { 0 };
-    if (!trace_nucleus_display_enabled())
-        return;
-    if (slot)
-        nucleusRead(slot, words);
-    trace_nucleus_display(obs, words);
-}
-EXPORT_SYMBOL_GPL(nvNucleusTrace);
-
-/* Only touch the compositor field of a private, not-yet-armed C3 probe.
- * A real zero CRC is indistinguishable from an untouched field. In that
- * case leave the live prefix short and keep the HAL drain authoritative. */
-void nvNucleusPrimeCRC(unsigned int *first, unsigned int stride, unsigned int count)
-{
-    unsigned int i;
-    for (i = 0; i < count; i++)
-        WRITE_ONCE(first[i * stride], 0);
-    dma_wmb();
-}
-
-int nvNucleusReadCRC(struct nucleus_observation *obs, const unsigned int *entry)
-{
-    obs->cal_before_ns = ktime_get_raw_ns();
-    obs->value_a = READ_ONCE(*entry);
-    dma_rmb();
-    obs->value_b = READ_ONCE(*entry);
-    dma_rmb();
-    obs->cal_after_ns = ktime_get_raw_ns();
-    obs->result = obs->value_a != obs->value_b ? -1 : !!obs->value_a;
-    nvNucleusTrace(obs, NULL);
-    return obs->result == 1;
 }
 
 /* No driver calls, waits or allocations under this lock. Revoke drains
@@ -2103,7 +2001,6 @@ unsigned long long nvNucleusBegin(const void *owner, const void *config,
             }
             head->id = id;
             head->config = config;
-            head->submitter = current;
             memcpy(head->fb, images->fb[h], sizeof(head->fb));
         }
     }
@@ -2130,7 +2027,6 @@ void nvNucleusEnd(const void *owner, const void *config, unsigned long long id, 
                 for (s = 0; s < 2; s++)
                     nucleusResolve(&head->slots[l][s], id, ok);
             head->config = NULL;
-            head->submitter = NULL;
             head->id = 0;
         }
     }
@@ -2153,22 +2049,6 @@ static const void *nucleusAddress(struct nucleus_mapping *map, unsigned int h,
            s * map->slot_stride;
 }
 
-static void nucleusEvidence(struct nucleus_mapping *map, unsigned int h,
-                            unsigned int l, unsigned int s, int change,
-                            u32 words[6], const struct nucleus_observation *raster)
-{
-    const struct nucleus_slot *slot = &map->head[h].slots[l][s];
-    struct nucleus_observation obs = {
-        .phase = NUCLEUS_LAYER_EVIDENCE, .gpu = map->gpu, .head = h,
-        .layer = l, .slot = s, .apply_id = slot->id, .fb = slot->fb,
-        .result = change, .layer_timer = change == NUCLEUS_BOUND ?
-            slot->baseline : slot->begun,
-        .raster_timer = raster ? raster->raster_timer : 0,
-        .active_raw_ns = raster ? raster->active_raw_ns : 0
-    };
-    trace_nucleus_display(&obs, words);
-}
-
 void nvNucleusBind(struct nucleus_mapping *map, const void *config,
                    unsigned int h, unsigned int l, unsigned int s, int enabled)
 {
@@ -2176,7 +2056,6 @@ void nvNucleusBind(struct nucleus_mapping *map, const void *config,
     struct nucleus_slot *slot;
     unsigned long flags;
     u32 words[6];
-    int change;
 
     spin_lock_irqsave(&nucleus_mapping_lock, flags);
     if (!map->owner || h >= map->heads || l >= NUCLEUS_LAYERS || s >= 2)
@@ -2188,13 +2067,7 @@ void nvNucleusBind(struct nucleus_mapping *map, const void *config,
     }
     slot = &head->slots[l][s];
     nucleusRead(nucleusAddress(map, h, l, s), words);
-    /* Reuse may corroborate a start, but cannot supply a raster sample. */
-    if (slot->accepted) {
-        change = nucleusTimer(words, 2) ? nucleusObserve(slot, words) : 0;
-        nucleusEvidence(map, h, l, s, change ?: NUCLEUS_UNRESOLVED, words, NULL);
-    }
     nucleusBind(slot, head->id, head->fb[l], words);
-    nucleusEvidence(map, h, l, s, NUCLEUS_BOUND, words, NULL);
 out:
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
 }
@@ -2231,103 +2104,12 @@ unsigned long long nvNucleusRawNs(void)
     return ktime_get_raw_ns();
 }
 
-/* During the synchronous KAPI call, require a unique device and the
- * primary binding made by this apply on the calling task. */
-unsigned long long nvNucleusPendingPrimary(unsigned int gpu, unsigned int head,
-                                           unsigned int lead)
-{
-    struct nucleus_mapping *map;
-    unsigned long flags;
-    u64 id = 0;
-    struct nucleus_head *found = NULL;
-
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    for (map = nucleus_mappings; map; map = map->next) {
-        struct nucleus_head *h;
-        if (map->gpu != gpu || head >= map->heads)
-            continue;
-        if (found) {
-            id = 0;
-            break;
-        }
-        h = &map->head[head];
-        found = h;
-        if (h->submitter == current && h->config && h->fb[0] &&
-            ((h->slots[0][0].id == h->id) != (h->slots[0][1].id == h->id)))
-            id = h->id;
-    }
-    if (id && lead)
-        found->release = (struct nucleus_release){
-            .id = id, .tid = current->pid, .birth = current->start_time, .lead = lead
-        };
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
-    return id;
-}
-
-void nvNucleusCancelRelease(unsigned long long id)
-{
-    struct nucleus_mapping *map;
-    unsigned long flags;
-    unsigned int h;
-
-    if (!id)
-        return;
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    for (map = nucleus_mappings; map; map = map->next)
-        for (h = 0; h < map->heads; h++)
-            if (map->head[h].release.id == id)
-                map->head[h].release = (struct nucleus_release){0};
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
-}
-
-/* Peek before inspecting ioctl flags. Consume once on the control
- * submitter only. No pointer or lock escapes into the sleep. */
-int nvNucleusRelease(unsigned int gpu, struct nucleus_observation *obs)
-{
-    struct nucleus_mapping *map;
-    struct nucleus_release *found = NULL;
-    unsigned long flags;
-    unsigned int h;
-    int ready = 0;
-
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    for (map = nucleus_mappings; map; map = map->next) {
-        if (map->gpu != gpu)
-            continue;
-        for (h = 0; h < map->heads; h++) {
-            struct nucleus_release *r = &map->head[h].release;
-            if (!r->active || r->tid != current->pid || r->birth != current->start_time)
-                continue;
-            if (found)
-                goto out;
-            found = r;
-        }
-    }
-    if (found) {
-        ready = 1;
-        if (obs) {
-            obs->apply_id = found->id;
-            obs->raster_timer = found->raster;
-            obs->active_raw_ns = found->active;
-            obs->value_a = found->lead;
-            *found = (struct nucleus_release){0};
-        }
-    }
-out:
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
-    return ready;
-}
-EXPORT_SYMBOL_GPL(nvNucleusRelease);
-
-void nvNucleusRaster(struct nucleus_observation *obs)
+void nvNucleusRaster(const struct nucleus_raster *obs)
 {
     const unsigned int gpu = obs->gpu, head = obs->head;
-    u64 primary = 0, begun = 0;
-    unsigned int starts = 0;
     struct nucleus_mapping *map, *match = NULL;
     unsigned long flags;
     unsigned int l, s;
-    bool tracing = trace_nucleus_display_enabled();
 
     spin_lock_irqsave(&nucleus_mapping_lock, flags);
     for (map = nucleus_mappings; map; map = map->next) {
@@ -2343,19 +2125,12 @@ void nvNucleusRaster(struct nucleus_observation *obs)
                 struct nucleus_slot *slot = &match->head[head].slots[l][s];
                 u32 words[6];
                 int change;
-                if (!slot->accepted && !(tracing && !l))
+                if (!slot->accepted)
                     continue;
                 nucleusRead(nucleusAddress(match, head, l, s), words);
-                if (tracing && !l) {
-                    obs->slot = s;
-                    trace_nucleus_display(obs, words);
-                }
                 change = nucleusObserve(slot, words);
                 if (!l && change == NUCLEUS_BEGUN) {
                     struct nucleus_watch *w;
-                    starts++;
-                    primary = slot->id;
-                    begun = slot->begun;
                     for (w = nucleus_watches; w; w = w->next) {
                         if (w->id == slot->id && w->head == head) {
                             w->notify(w, slot->begun, obs);
@@ -2363,25 +2138,11 @@ void nvNucleusRaster(struct nucleus_observation *obs)
                         }
                     }
                 }
-                if (change)
-                    nucleusEvidence(match, head, l, s, change, words, obs);
             }
-        }
-        if (starts == 1 && primary && match->head[head].release.id == primary &&
-            obs->qualified_clock && !obs->value_b && obs->htotal == 4400 &&
-            obs->vtotal == 2250 && obs->pixel_hz == 1188000000 &&
-            nucleusInBlank(begun, obs->raster_timer, obs->to_active_ns, 333333)) {
-            match->head[head].release.active = obs->active_raw_ns;
-            match->head[head].release.raster = obs->raster_timer;
         }
     }
 out:
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
-    /* Return scalar evidence only after publishing both slot samples. */
-    if (starts == 1) {
-        obs->apply_id = primary;
-        obs->layer_timer = begun;
-    }
 }
 
 NvBool nvKmsKapiGetFunctionsTable

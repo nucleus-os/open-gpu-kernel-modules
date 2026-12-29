@@ -5142,15 +5142,6 @@ typedef struct _NVRmRgLine1CallbackRec {
 static void RGLine1ServiceInterrupt(void *dataPtr, NvU32 dataU32)
 {
      NVRmRgLine1CallbackRec *pRmCallback = (NVRmRgLine1CallbackRec*)dataPtr;
-     if (nvNucleusTraceEnabled()) {
-         NVDispEvoPtr disp = pRmCallback->pDispEvo;
-         struct nucleus_observation obs = {
-             .phase = NUCLEUS_WORK_SOURCE, .layer = NUCLEUS_WORK_LINE,
-             .gpu = disp->pDevEvo->pSubDevices[disp->displayOwner]->gpuId,
-             .slot = pRmCallback->head
-         };
-         nvNucleusTrace(&obs, NULL);
-     }
      pRmCallback->base.pCallbackProc(pRmCallback->pDispEvo, pRmCallback->head,
                                      &pRmCallback->base);
 }
@@ -5372,12 +5363,8 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
     NvU64 rgHwTimestamp = 0;
     struct NucleusClock *clock = &pDevEvo->rasterClock;
     struct NucleusProjection projection;
-    struct NucleusRasterPoint *last = &pDispEvo->rasterPoint[apiHead];
-    const struct NucleusRasterPoint prev = *last;
     NvU64 adjustedTimestamp = 0;
 
-    /* A missing or untraced sample invalidates this diagnostic interval. */
-    *last = (struct NucleusRasterPoint){0};
     if (head == NV_INVALID_HEAD) {
         return 0;
     }
@@ -5408,62 +5395,26 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
         adjustedTimestamp = projection.raw + pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs;
     }
 
-    /* Preserve the exact timer used for this deferred callback. Never
-     * enable a raster interrupt or acquire a vblank reference for tracing. */
+    /* Attribute image starts on this existing callback. Observing an image
+     * must never acquire its own vblank reference. */
     {
         const NVHwModeTimingsEvo *t = &pDispEvo->headState[head].timings;
-        struct nucleus_observation obs = {
-            .phase = NUCLEUS_RASTER,
+        const struct nucleus_raster raster = {
             .gpu = pDevEvo->pSubDevices[pDispEvo->displayOwner]->gpuId,
             .head = apiHead, .raster_timer = rgHwTimestamp,
-            .value_a = pDevEvo->vrr.enabled,
-            .value_b = pApiHeadState->vrr.active,
-            .value_c = t->vrr.type,
+            .vrr = pApiHeadState->vrr.active,
             .active_raw_ns = adjustedTimestamp,
-            .trigger_line = pApiHeadState->rgSemaInfo.triggerLine,
-            .blank_start = t->rasterBlankStart.y, .blank_end = t->rasterBlankEnd.y,
             .htotal = t->rasterSize.x, .vtotal = t->rasterSize.y,
             .pixel_hz = t->pixelClockHz,
             .to_active_ns = pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs,
-            .cal_gpu_ns = clock->anchor.gpu, .cal_cpu_raw_ns = clock->anchor.cpu,
-            .cal_before_ns = clock->anchor.before, .cal_after_ns = clock->anchor.after,
-            .gpu_span_ns = clock->gpuSpan, .cpu_span_ns = clock->cpuSpan,
-            .clock_error_ns = projection.error, .projected_raw_ns = projection.raw,
-            .clock_state = projection.state,
+            .clock_error_ns = projection.error,
             .qualified_clock = projection.state == NUCLEUS_CLOCK_TRACKING &&
                                !t->doubleScan && !t->hdmi3D,
         };
-        if (!pApiHeadState->vrr.active && !t->doubleScan && !t->hdmi3D &&
-            projection.state != NUCLEUS_CLOCK_DISCONTINUITY) {
-            *last = prev;
-            obs.raster_periods = nucleusRasterPeriods(last,
-                (struct NucleusRasterPoint){
-                    .timer = rgHwTimestamp, .hz = t->pixelClockHz,
-                    .ht = t->rasterSize.x, .vt = t->rasterSize.y,
-                    .head = head, .line = obs.trigger_line
-                });
-        }
-        nvNucleusRaster(&obs);
-        if (pDevEvo->nucleusProbe) {
-            nvNucleusSampleCRC(pDispEvo, head, &obs);
-        }
+        nvNucleusRaster(&raster);
     }
 
     if (projection.state == NUCLEUS_CLOCK_DISCONTINUITY) {
-        /* The slot mapping may already be gone. Report the reset even
-         * when nvNucleusRaster could not publish a pair for this head. */
-        if (nvNucleusTraceEnabled()) {
-            const struct nucleus_observation obs = {
-                .phase = NUCLEUS_CALIBRATION,
-                .gpu = pDevEvo->pSubDevices[0]->gpuId,
-                .head = apiHead,
-                .cal_reason = NUCLEUS_CAL_DISCONTINUITY,
-                .raster_timer = rgHwTimestamp,
-                .cal_gpu_ns = clock->anchor.gpu,
-                .cal_cpu_raw_ns = clock->anchor.cpu,
-            };
-            nvNucleusTrace(&obs, NULL);
-        }
         *clock = (struct NucleusClock){0};
         nvStopGpuCpuTimeDiffRefreshTimer(pDevEvo);
         nvStartGpuCpuTimeDiffRefreshTimer(pDevEvo);
@@ -5480,16 +5431,6 @@ static void RgVBlankDeferredWork(void *dataPtr, NvU32 dataU32)
     NvU64 vblankTimestamp;
     NVRgInterruptCallbackRec *pCallbackRec;
 
-    /* Count even notifications discarded before timestamp extraction. */
-    if (nvNucleusTraceEnabled()) {
-        struct nucleus_observation obs = {
-            .phase = NUCLEUS_WORK_SOURCE, .layer = NUCLEUS_WORK_RG,
-            .gpu = pDispEvo->pDevEvo->pSubDevices[pDispEvo->displayOwner]->gpuId,
-            .slot = notifiedHead, .value_a = notifiedRgSem,
-            .value_b = NVKMS_VBLANK_INTR_SEMAPHORE_INDEX
-        };
-        nvNucleusTrace(&obs, NULL);
-    }
     if (notifiedRgSem != NVKMS_VBLANK_INTR_SEMAPHORE_INDEX) {
         return;
     }

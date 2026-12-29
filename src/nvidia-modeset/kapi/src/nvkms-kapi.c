@@ -403,11 +403,6 @@ failed:
 static void KmsFreeDevice(struct NvKmsKapiDevice *device)
 {
     nvNucleusRevoke(&device->rasterMapping);
-    if (device->pSema != NULL) {
-        nvkms_sema_down(device->pSema);
-        device->traceNotifier = NULL;
-        nvkms_sema_up(device->pSema);
-    }
     /* Free notifier and semaphore memory */
 
     nvKmsKapiFreeNisoSurface(device, &device->semaphore);
@@ -594,16 +589,12 @@ static NvBool KmsAllocateDevice(struct NvKmsKapiDevice *device)
         goto done;
     }
 
-    nvkms_sema_down(device->pSema);
-    device->traceNotifier = device->notifier.pLinearAddress;
-    nvkms_sema_up(device->pSema);
-
     ct_assert(NVKMS_MAIN_LAYER == 0);
     ct_assert(NVKMS_KAPI_MAX_NOTIFERS_PER_LAYER == 2);
     ct_assert(NVKMS_KAPI_MAX_HEADS == NUCLEUS_HEADS);
     ct_assert(NVKMS_MAX_LAYERS_PER_HEAD == NUCLEUS_LAYERS);
-    if (device->traceNotifier && device->numHeads <= NVKMS_KAPI_MAX_HEADS) {
-        device->rasterMapping.primary = device->traceNotifier;
+    if (device->notifier.pLinearAddress && device->numHeads <= NVKMS_KAPI_MAX_HEADS) {
+        device->rasterMapping.primary = device->notifier.pLinearAddress;
         device->rasterMapping.owner = device;
         device->rasterMapping.layer_stride = NVKMS_KAPI_NOTIFIER_OFFSET(0, 1, 0);
         device->rasterMapping.gpu = device->gpuId;
@@ -2862,33 +2853,6 @@ static void NvKmsKapiCursorConfigToKms(
     }
 }
 
-static void TraceNotifier(struct NvKmsKapiDevice *device, NvU32 head,
-                          NvU32 layer, NvU32 index, enum nucleus_phase phase)
-{
-    struct nucleus_observation obs = {
-        .phase = phase, .gpu = device->gpuId, .head = head,
-        .layer = layer, .slot = index,
-    };
-    if (!nvNucleusTraceEnabled() || head >= NVKMS_KAPI_MAX_HEADS ||
-        layer >= NVKMS_MAX_LAYERS_PER_HEAD ||
-        index >= NVKMS_KAPI_MAX_NOTIFERS_PER_LAYER)
-        return;
-
-    nvkms_sema_down(device->pSema);
-    if (device->traceNotifier != NULL) {
-        if (phase == NUCLEUS_ARM || phase == NUCLEUS_DISABLE) {
-            struct nucleus_observation peer = obs;
-            peer.phase = NUCLEUS_PEER;
-            peer.slot = NVKMS_KAPI_DEC_NOTIFIER_INDEX(index);
-            nvNucleusTrace(&peer, device->traceNotifier +
-                           NVKMS_KAPI_NOTIFIER_OFFSET(head, layer, peer.slot));
-        }
-        nvNucleusTrace(&obs, phase == NUCLEUS_DISABLE ? NULL :
-            device->traceNotifier + NVKMS_KAPI_NOTIFIER_OFFSET(head, layer, index));
-    }
-    nvkms_sema_up(device->pSema);
-}
-
 static NvBool NvKmsKapiOverlayLayerConfigToKms(
     struct NvKmsKapiDevice *device,
     const struct NvKmsKapiLayerRequestedConfig *layerRequestedConfig,
@@ -3096,8 +3060,6 @@ static NvBool NvKmsKapiOverlayLayerConfigToKms(
          * only validated configuration is expected
          * to commit.
          */
-        TraceNotifier(device, head, layer, nextIndex,
-                      layerConfig->surface ? NUCLEUS_ARM : NUCLEUS_DISABLE);
         device->layerState[head][layer].
             currFlipNotifierIndex = nextIndex;
     }
@@ -3306,8 +3268,6 @@ static NvBool NvKmsKapiPrimaryLayerConfigToKms(
          * only validated configuration is expected
          * to commit.
          */
-        TraceNotifier(device, head, NVKMS_MAIN_LAYER, nextIndex,
-                      layerConfig->surface ? NUCLEUS_ARM : NUCLEUS_DISABLE);
         device->layerState[head][NVKMS_MAIN_LAYER].
             currFlipNotifierIndex = nextIndex;
     }
@@ -4028,12 +3988,6 @@ void nvKmsKapiHandleEventQueueChange
                     kmsEventParams.reply.event.u.flipOccurred.head;
                 kapiEvent.u.flipOccurred.layer =
                     kmsEventParams.reply.event.u.flipOccurred.layer;
-                /* The deferred event identifies no slot. Sample both without
-                 * consulting the mutable submission index. */
-                for (NvU32 i = 0; i < NVKMS_KAPI_MAX_NOTIFERS_PER_LAYER; i++) {
-                    TraceNotifier(device, kapiEvent.u.flipOccurred.head,
-                                  kapiEvent.u.flipOccurred.layer, i, NUCLEUS_CALLBACK);
-                }
                 break;
             default:
                 continue;

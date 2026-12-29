@@ -299,17 +299,8 @@ void nvUnbloatHwModeTimingsEvo(NVHwModeTimingsEvoPtr pTimings, NvU32 factor);
 
 NvBool nvReadCRC32Evo(NVDispEvoPtr pDispEvo, NvU32 head,
                       CRC32NotifierCrcOut *crcOut /* out */);
-void nvNucleusStartProbe(NVDispEvoPtr pDispEvo, NvU32 head);
-void nvNucleusCancelProbe(NVDevEvoPtr pDevEvo);
 struct NvKmsFlipRequestOneHead;
-NvBool nvNucleusCheckTime(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request);
-void nvNucleusProbeFlip(NVDevEvoPtr dev, struct NvKmsFlipRequestOneHead *request);
-struct nucleus_observation;
-void nvNucleusSampleCRC(NVDispEvoPtr disp, NvU32 head,
-                        const struct nucleus_observation *tick);
-void nvNucleusCancelSilent(NVDevEvoPtr dev);
-NvBool nvNucleusSilentC6(NVDispEvoPtr disp, NvU32 head, NvU16 line,
-                         NVEvoUpdateState *update);
+NvBool nvNucleusCheckTime(NVDevEvoPtr dev, const struct NvKmsFlipRequestOneHead *request);
 
 NvBool nvFreeDevEvo(NVDevEvoPtr pDevEvo);
 NVDevEvoPtr nvAllocDevEvo(const struct NvKmsAllocDeviceRequest *pRequest,

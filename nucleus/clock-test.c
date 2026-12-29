@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: MIT */
 #include <assert.h>
-#include <stdio.h>
-#include <string.h>
 #include "../src/nvidia-modeset/include/nucleus-clock.h"
 
 static struct NucleusSample sample(NucleusNs cpu, NucleusNs gpu)
@@ -147,32 +145,8 @@ static void afterIdle(void)
     }
 }
 
-/* Replay one continuous device stream in callback order. */
-static int replay(void)
+int main(void)
 {
-    struct NucleusSample s, last = {0};
-    struct NucleusClock c = {0};
-    NucleusNs gpu, now;
-    int n, count = 0;
-    while ((n = scanf("%llu,%llu,%llu,%llu,%llu,%llu", &s.before, &s.cpu,
-                      &s.after, &s.gpu, &gpu, &now)) == 6) {
-        if (s.before != last.before) {
-            nucleusCalibrate(&c, s);
-            last = s;
-        }
-        struct NucleusProjection p = nucleusProject(&c, gpu, now);
-        printf("%u,%llu,%llu,%llu,%llu\n", p.state, p.raw, p.error, c.gpuSpan, c.cpuSpan);
-        if (p.state == NUCLEUS_CLOCK_DISCONTINUITY)
-            c = (struct NucleusClock){0};
-        ++count;
-    }
-    return n != EOF || !count;
-}
-
-int main(int argc, char **argv)
-{
-    if (argc == 2 && !strcmp(argv[1], "--replay"))
-        return replay();
     exercise(0);
     {
         struct NucleusProjection p = {10000000, 25000, NUCLEUS_CLOCK_FUTURE};

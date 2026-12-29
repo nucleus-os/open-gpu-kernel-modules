@@ -22,7 +22,6 @@
  */
 
 #include "nvkms.h"
-#include "../../../kernel-open/common/inc/nucleus-display.h"
 #include "nvkms-private.h"
 #include "nvkms-api.h"
 
@@ -2567,7 +2566,7 @@ static NvBool Flip(struct NvKmsPerOpen *pOpen,
     struct NvKmsPerOpenDev *pOpenDev;
     NVDevEvoPtr pDevEvo = NULL;
     const struct NvKmsFlipRequest *pRequest = &pParams->request;
-    struct NvKmsFlipRequestOneHead *pFlipHead =
+    const struct NvKmsFlipRequestOneHead *pFlipHead =
         nvKmsNvU64ToPointer(pRequest->pFlipHead);
     const NvU32 numFlipHeads = pRequest->numFlipHeads;
 
@@ -2587,13 +2586,6 @@ static NvBool Flip(struct NvKmsPerOpen *pOpen,
         numFlipHeads == 1 && pFlipHead->flip.layer[NVKMS_MAIN_LAYER].timeStamp &&
         !nvNucleusCheckTime(pDevEvo, pFlipHead))
         return FALSE;
-
-    /* Only a real kernel flip can consume the timed CRC experiment.
-     * Feed the temporary request through ordinary NVKMS validation. */
-    if (pDevEvo->nucleusProbe && pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE &&
-        pRequest->commit && numFlipHeads == 1) {
-        nvNucleusProbeFlip(pDevEvo, pFlipHead);
-    }
     return nvHsIoctlFlip(pDevEvo, pOpenDev,
                          pFlipHead, numFlipHeads,
                          pRequest->commit,
@@ -3748,9 +3740,6 @@ static NvBool QueryDpyCRC32(struct NvKmsPerOpen *pOpen,
         if (!nvReadCRC32Evo(pDispEvo, head, &crcOut)) {
             return FALSE;
         }
-        if (crcOut.compositorCrc32->supported) {
-            nvNucleusStartProbe(pDispEvo, head);
-        }
     }
 
     return TRUE;
@@ -4711,30 +4700,6 @@ static NvBool EnableVblankSemControl(
         return FALSE;
     }
 
-    /* NVKMS serializes ioctl and callback dispatch. Tag only published
-     * controls, including those opened before a later trace starts. */
-    {
-        static NvU32 serial;
-        NvU32 i;
-        if (++serial == 0) {
-            ++serial;
-        }
-        for (i = 0; i < ARRAY_LEN(pVblankSemControl->headEntry); i++) {
-            NVVblankSemControlHeadEntry *entry = &pVblankSemControl->headEntry[i];
-            entry->nucleusControlId = serial;
-            entry->nucleusOpenerPid = pOpen->pid;
-            entry->nucleusClientType = pOpen->clientType;
-        }
-        if (nvNucleusTraceEnabled()) {
-            struct nucleus_observation obs = {
-                .phase = NUCLEUS_SEM_CONTROL, .result = NUCLEUS_SEM_REGISTER,
-                .gpu = pDevEvo->pSubDevices[pDispEvo->displayOwner]->gpuId,
-                .head = NV_INVALID_HEAD, .slot = NV_INVALID_HEAD,
-                .value_a = serial, .value_b = pOpen->pid, .value_c = pOpen->clientType
-            };
-            nvNucleusTrace(&obs, NULL);
-        }
-    }
     pParams->reply.vblankSemControlHandle = vblankSemControlHandle;
 
     return TRUE;
@@ -7013,12 +6978,6 @@ void nvKmsServiceNonStallInterrupt(void *dataPtr, NvU32 dataU32)
     NVDevEvoPtr pDevEvo = dataPtr;
     struct NvKmsPerOpen *pOpen;
 
-    if (nvNucleusTraceEnabled()) {
-        struct nucleus_observation obs = {
-            .phase = NUCLEUS_WORK_SOURCE, .layer = NUCLEUS_WORK_NONSTALL
-        };
-        nvNucleusTrace(&obs, NULL);
-    }
     nvListForEachEntry(pOpen, &perOpenIoctlList, perOpenIoctlListEntry) {
 
         struct NvKmsPerOpenDev *pOpenDev = DevEvoToOpenDev(pOpen, pDevEvo);

@@ -34,7 +34,6 @@
 #include "nvkms-evo.h"
 #include "nvkms-evo1.h"
 #include "nvkms-evo3.h"
-#include "../../../kernel-open/common/inc/nucleus-display.h"
 #include "nvkms-prealloc.h"
 #include "nv-float.h"
 #include "nvkms-dpy.h"
@@ -2766,26 +2765,6 @@ void nvEvoSetNotifierC3(NVDevEvoRec *pDevEvo,
     }
 }
 
-/* Bracket only the kickoff carrying UPDATE. A posted PUT store does
- * not timestamp device consumption. Keep interlocked channels distinct. */
-static void KickoffUpdate(NVEvoChannelPtr channel, NvBool core)
-{
-    NVDevEvoPtr dev = channel->pb.pDevEvo;
-    if (dev->nucleusProbe && nvNucleusTraceEnabled()) {
-        struct nucleus_observation obs = {
-            .phase = NUCLEUS_PUT, .gpu = dev->pSubDevices[0]->gpuId,
-            .value_a = core, .value_b = channel->pb.put_offset,
-        };
-        obs.cal_before_ns = nvNucleusRawNs();
-        nvDmaKickoffEvo(channel);
-        obs.cal_after_ns = nvNucleusRawNs();
-        obs.value_c = channel->pb.put_offset;
-        nvNucleusTrace(&obs, NULL);
-    } else {
-        nvDmaKickoffEvo(channel);
-    }
-}
-
 static void UpdateCoreC3(NVEvoChannelPtr pChannel,
                          NVEvoChannelMask interlockChannelMask,
                          NvU32 flipLockPin,
@@ -2824,7 +2803,7 @@ static void UpdateCoreC3(NVEvoChannelPtr pChannel,
     nvDmaSetStartEvoMethod(pChannel, NVC37D_UPDATE, 1);
     nvDmaSetEvoMethodData(pChannel, update);
 
-    KickoffUpdate(pChannel, TRUE);
+    nvDmaKickoffEvo(pChannel);
 }
 
 static void UpdateWindowIMM(NVEvoChannelPtr pChannel,
@@ -2936,7 +2915,7 @@ static void UpdateWindowC3(NVEvoChannelPtr pChannel,
     UpdateWindowIMM(pChannel, winImmChannelMask,
                     winImmInterlockMask, releaseElv);
 
-    KickoffUpdate(pChannel, FALSE);
+    nvDmaKickoffEvo(pChannel);
 }
 
 /*!
@@ -3605,12 +3584,11 @@ static void EvoSetAcqSemaphoreSurfaceAddressAndControlC6(
     nvDmaSetEvoMethodData(pChannel, semaphoreOffset | ctrlVal);
 }
 
-static void ProgramVBlankSemaphoreC6(
+static void EvoSetupVBlankRgSemaphoreInterruptC6(
     NVDispEvoPtr pDispEvo,
     NvU32 head,
     NvU16 rasterLine,
     NVSurfaceDescriptor *pSurfaceDesc,
-    NvBool awaken,
     NVEvoUpdateState *pUpdateState)
 {
     NVDevEvoRec *pDevEvo = pDispEvo->pDevEvo;
@@ -3633,32 +3611,10 @@ static void ProgramVBlankSemaphoreC6(
         nvDmaSetEvoMethodData(pChannel,
                 DRF_NUM(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _OFFSET, 0) |
                 DRF_DEF(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _PAYLOAD_SIZE, _PAYLOAD_32BIT) |
-                (awaken ?
-                 DRF_DEF(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _REL_MODE, _WRITE_AWAKEN) :
-                 DRF_DEF(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _REL_MODE, _WRITE)) |
+                DRF_DEF(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _REL_MODE, _WRITE_AWAKEN) |
                 DRF_DEF(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _RUN_MODE, _CONTINUOUS) |
                 DRF_NUM(C67D, _HEAD_SET_RG_REL_SEMAPHORE_CONTROL, _RASTER_LINE, rasterLine));
     }
-}
-
-static void EvoSetupVBlankRgSemaphoreInterruptC6(
-    NVDispEvoPtr disp, NvU32 head, NvU16 line, NVSurfaceDescriptor *surface,
-    NVEvoUpdateState *update)
-{
-    ProgramVBlankSemaphoreC6(disp, head, line, surface, TRUE, update);
-}
-
-NvBool nvNucleusSilentC6(NVDispEvoPtr disp, NvU32 head, NvU16 line,
-                         NVEvoUpdateState *update)
-{
-    NVDevEvoPtr dev = disp->pDevEvo;
-    NVSurfaceDescriptor *surface = &dev->rgSemaDma[head].dma.surfaceDesc;
-    if (dev->hal->SetupVBlankRgSemaphoreInterrupt != EvoSetupVBlankRgSemaphoreInterruptC6 ||
-        !surface->ctxDmaHandle) {
-        return FALSE;
-    }
-    ProgramVBlankSemaphoreC6(disp, head, line, surface, FALSE, update);
-    return TRUE;
 }
 
 static void EvoSetCoreFidC6(
@@ -3990,13 +3946,6 @@ EvoFlipC3Common(NVDevEvoPtr pDevEvo,
     nvDmaSetStartEvoMethod(pChannel, NVC37E_SET_UPDATE_TIMESTAMP_LO, 2);
     nvDmaSetEvoMethodData(pChannel, NvU64_LO32(pHwState->timeStamp));
     nvDmaSetEvoMethodData(pChannel, NvU64_HI32(pHwState->timeStamp));
-    if (pDevEvo->nucleusProbe && nvNucleusTraceEnabled()) {
-        struct nucleus_observation obs = {
-            .phase = NUCLEUS_WINDOW, .gpu = pDevEvo->pSubDevices[0]->gpuId,
-            .layer_timer = pHwState->timeStamp, .value_a = presentControl,
-        };
-        nvNucleusTrace(&obs, NULL);
-    }
 
     return TRUE;
 }

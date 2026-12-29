@@ -16,10 +16,8 @@ struct NucleusClock {
     NucleusNs gpuSpan, cpuSpan, spanError;
 };
 
-/* Phase 13 reports the action taken on the sample, independently of
- * the validity of any subsequent raster projection (phase 11). */
+/* Calibration decisions are independent of subsequent projections. */
 enum NucleusCalibration {
-    NUCLEUS_CAL_TEARDOWN = 1,
     NUCLEUS_CAL_MISSING,
     NUCLEUS_CAL_BRACKET,
     NUCLEUS_CAL_APERTURE,
@@ -31,7 +29,6 @@ enum NucleusCalibration {
     NUCLEUS_CAL_RATE,
     NUCLEUS_CAL_REANCHOR,
     NUCLEUS_CAL_FIT,
-    NUCLEUS_CAL_DISCONTINUITY
 };
 
 enum NucleusClockState {
@@ -194,8 +191,7 @@ static inline struct NucleusProjection nucleusProject(
         p.state = NUCLEUS_CLOCK_TRACKING;
     return p;
 }
-/* Probe 7. Only program a bounded, unambiguously future request.
- * Preserve the exact GPU threshold. Do not round it to the CPU estimate. */
+/* Only program a bounded, unambiguously future GPU threshold. */
 static inline int nucleusDeadline(struct NucleusProjection p, NucleusNs now)
 {
     if (p.state != NUCLEUS_CLOCK_FUTURE && p.state != NUCLEUS_CLOCK_TRACKING)
