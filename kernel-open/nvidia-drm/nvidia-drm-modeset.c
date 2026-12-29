@@ -1039,11 +1039,45 @@ static void nucleus_finish(nv_drm_atomic_state_base_t *state, bool swapped, int 
     }
 }
 
+/*
+ * Taking the first flip's vblank reference after idle queues callback
+ * registration. The first registration synchronously updates the head
+ * under the same NVKMS lock as the flip. Let apply enter NVKMS first.
+ *
+ * Only order work this commit can queue. Never wait for a worker already
+ * registering or unregistering, and never nest two heads' queue locks.
+ * The worker takes this mutex before entering NVKMS. The interrupt and
+ * flip completion paths do not take it. Keep the reference before enqueue
+ * even if completion beats apply's return and uses the software clock.
+ */
+static struct mutex *nucleus_order_vblank_work(nv_drm_atomic_state_base_t *state)
+{
+    struct drm_crtc *crtc;
+    struct drm_crtc_state *cs;
+    struct nv_drm_crtc *head = NULL;
+    int i;
+
+    for_each_new_crtc_in_state(state, crtc, cs, i) {
+        if (head || !to_nv_crtc_state(cs)->ticket || !cs->active ||
+            cs->vrr_enabled || cs->async_flip || drm_atomic_crtc_needs_modeset(cs))
+            return NULL;
+        head = to_nv_crtc(crtc);
+    }
+    if (!head || !mutex_trylock(&head->vblank_q_lock))
+        return NULL;
+    if (head->vblankIntrCallback) {
+        mutex_unlock(&head->vblank_q_lock);
+        return NULL;
+    }
+    return &head->vblank_q_lock;
+}
+
 int nv_drm_atomic_commit(struct drm_device *dev,
                          nv_drm_atomic_state_base_t *state,
                          bool nonblock)
 {
     int ret = -EBUSY;
+    struct mutex *vblank_work = NULL;
 
     int i;
     struct drm_crtc *crtc = NULL;
@@ -1140,7 +1174,11 @@ int nv_drm_atomic_commit(struct drm_device *dev,
      * calling drm_atomic_helper_swap_state().
      */
 
+    if (nonblock && nv_drm_vblank_module_param)
+        vblank_work = nucleus_order_vblank_work(state);
     ret = nv_drm_atomic_apply_modeset_config(dev, state, true);
+    if (vblank_work)
+        mutex_unlock(vblank_work);
     nucleus_finish(state, true, ret);
     if (ret != 0) {
         NV_DRM_DEV_LOG_ERR(

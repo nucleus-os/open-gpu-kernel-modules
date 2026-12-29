@@ -1025,6 +1025,11 @@ static int nv_drm_dev_load(struct drm_device *dev)
                 dev, DRM_MODE_PROP_ATOMIC, "NV_NUCLEUS_OBSERVE");
             struct drm_property *earliest = drm_property_create_range(
                 dev, DRM_MODE_PROP_ATOMIC, "NV_NUCLEUS_EARLIEST_PTIMER", 0, U64_MAX);
+            /* Revision 1 permits destination-only updates of the same
+             * cursor during a timed primary. It makes no mode or latency
+             * claim and promises no independent cursor completion. */
+            struct drm_property *motion = drm_property_create_range(
+                dev, DRM_MODE_PROP_IMMUTABLE, "NV_NUCLEUS_TIMED_CURSOR_ABI", 0, 1);
             if (clock) {
                 nv_drm_for_each_crtc(crtc, dev) {
                     drm_object_attach_property(&crtc->base, clock, 1);
@@ -1035,6 +1040,8 @@ static int nv_drm_dev_load(struct drm_device *dev)
                         if (earliest) {
                             to_nv_crtc(crtc)->earliest = earliest;
                             drm_object_attach_property(&crtc->base, earliest, 0);
+                            if (motion && crtc->cursor)
+                                drm_object_attach_property(&crtc->base, motion, 1);
                         }
                     }
                 }

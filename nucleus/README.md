@@ -7,11 +7,16 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 
 ## Display modules
 
-Package `620.85.02.nucleus28` pairs the modules through the
+Package `620.85.02.nucleus29` pairs the modules through the
 `-nucleus-primary` KAPI revision. The compositor owns scheduling. The
 driver supplies calibrated vblank timestamps, optional primary image
 events and a bounded earliest presentation time. It also handles
 position-only cursor motion, connector protection and plane color handoff.
+
+The [previous pair](https://github.com/nucleus-os/open-gpu-kernel-modules/tree/469f781b530e3f9c6e5e4b4d05105e4b8e286d48/nucleus)
+is the control for registration after idle. Keep that build for the
+comparison. Its four timing properties cannot establish independent
+motion during a pending primary.
 
 The [last instrumented pair](https://github.com/nucleus-os/open-gpu-kernel-modules/tree/5d5c79932242ad72006c28b0984aacd0a51b950c/nucleus)
 is `620.85.02.nucleus26`. That revision preserves the experiments and
@@ -193,6 +198,24 @@ future triggers. A first active line after the read is legitimate.
 Only tracking supplies a hardware timestamp. All other states return
 zero for DRM software estimation. No new precision claim is exported.
 
+### Registration after idle
+
+The first flip reference can queue callback registration. Registration
+of the first callback on a head makes a synchronous display update under
+the NVKMS lock. In a nonblocking observed flip on one active fixed head
+without a modeset, try the worker's queue mutex before apply. Let a new
+registration run after apply, including on error. An existing callback
+or busy worker keeps its ordinary ordering. The interrupt and completion
+paths take no queue mutex. No reference lifetime, idle timeout or
+software timestamp rule changes.
+
+Repeat the [drag after idle](https://github.com/nucleus-os/nucleus/blob/9efcfa67bd546c6f82483d1a1f11634ef1415972/docs/graphics/native-render-qualification.md#vblank-registration-after-idle)
+on both pairs. Check both wake directions, time asleep during commit,
+first image, rejected clock fits and reacquisition. Verify disable,
+detach, interrupted registration, failed apply and multi-head modesets.
+Check the kernel log for lock warnings and lost completions. Keep the
+new pair unqualified until it passes on hardware.
+
 ### DRM vblank accounting
 
 The atomic commit computes DRM timing constants from the adjusted mode
@@ -224,6 +247,11 @@ Check requests on either side of a refresh boundary against untimed
 controls. Verify test-only behavior, rejection of unsupported layouts,
 readback of zero and the next untimed frame. Match each image event
 to its own cookie. Test expired and uncertain requests separately.
+
+Immutable CRTC property `NV_NUCLEUS_TIMED_CURSOR_ABI=1` declares the
+following operation when the controller has a cursor plane and the
+timing properties. A compositor still qualifies the device and mode
+before using it. Absence leaves the ordinary serialized cursor path.
 
 During one pending timed primary flip, a nonblocking update can move
 the existing cursor without requesting an event or an out-fence. Keep
