@@ -405,8 +405,9 @@ static int __nv_drm_get_syncpt_data(
  * The function nv_drm_atomic_apply_modeset_config() is getting called
  * at stages (1) and (4) after drm_atomic_helper_swap_state().
  */
-static void nucleus_prepare(nv_drm_atomic_state_base_t *, struct nucleus_images *, struct drm_crtc_state *,
-                            struct drm_crtc_state *);
+static void nucleus_prepare(nv_drm_atomic_state_base_t *,
+                            struct NvKmsKapiRequestedModeSetConfig *,
+                            struct drm_crtc_state *, struct drm_crtc_state *);
 static int
 nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
                                    nv_drm_atomic_state_base_t *state,
@@ -416,8 +417,6 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
     struct NvKmsKapiRequestedModeSetConfig *requested_config =
         &(to_nv_atomic_state(state)->config);
     struct NvKmsKapiModeSetReplyConfig reply_config = { };
-    struct nucleus_images images = { };
-    u64 apply_id = 0;
     struct drm_crtc *crtc;
     struct drm_crtc_state *old_crtc_state, *new_crtc_state;
     int i;
@@ -450,21 +449,6 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
         }
     }
 
-    /* Collect framebuffer IDs before fence conversion releases references. */
-    if (commit) {
-        struct drm_plane *plane;
-        struct drm_plane_state *next;
-        for_each_new_plane_in_state(state, plane, next, i) {
-            unsigned int head, layer;
-            if (!next->crtc || !next->fb || plane->type == DRM_PLANE_TYPE_CURSOR)
-                continue;
-            head = to_nv_crtc(next->crtc)->head;
-            layer = to_nv_plane(plane)->layer_idx;
-            if (head < NUCLEUS_HEADS && layer < NUCLEUS_LAYERS)
-                images.fb[head][layer] = next->fb->base.id;
-        }
-    }
-
     memset(requested_config, 0, sizeof(*requested_config));
 
     /* Loop over affected crtcs and construct NvKmsKapiRequestedModeSetConfig */
@@ -482,7 +466,7 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
             }
 
             if (nv_new_crtc_state->ticket)
-                nucleus_prepare(state, &images, old_crtc_state, new_crtc_state);
+                nucleus_prepare(state, requested_config, old_crtc_state, new_crtc_state);
             nv_new_crtc_state->nv_flip->event = new_crtc_state->event;
             nv_new_crtc_state->nv_flip->pending_events = 0;
             new_crtc_state->event = NULL;
@@ -542,13 +526,8 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
          nv_drm_write_combine_flush();
     }
 
-    if (commit)
-        apply_id = nvNucleusBegin(nv_dev->pDevice, requested_config,
-                                  requested_config->headsMask, &images);
     ret = nvKms->applyModeSetConfig(nv_dev->pDevice, requested_config,
                                     &reply_config, commit) ? 0 : -EINVAL;
-    if (commit)
-        nvNucleusEnd(nv_dev->pDevice, requested_config, apply_id, !ret);
     if (ret) {
         return -EINVAL;
     }
@@ -896,37 +875,42 @@ struct nucleus_packet {
 };
 
 static void nucleus_prepare(nv_drm_atomic_state_base_t *state,
-                            struct nucleus_images *images, struct drm_crtc_state *old,
-                            struct drm_crtc_state *cs)
+                            struct NvKmsKapiRequestedModeSetConfig *config,
+                            struct drm_crtc_state *old, struct drm_crtc_state *cs)
 {
     struct nucleus_ticket *t = to_nv_crtc_state(cs)->ticket;
     unsigned int h = to_nv_crtc(cs->crtc)->head;
     struct drm_plane *plane;
-    bool primary_only = true;
+    bool primary_only = true, has_primary = false;
 
     if (h >= NUCLEUS_HEADS)
         return;
     drm_for_each_plane_mask(plane, cs->crtc->dev, old->plane_mask | cs->plane_mask) {
         unsigned int l = to_nv_plane(plane)->layer_idx;
+        struct drm_plane_state *next;
         if (plane->type == DRM_PLANE_TYPE_CURSOR)
             continue;
         if (plane->type != DRM_PLANE_TYPE_PRIMARY || l != 0)
             primary_only = false;
-        if (l < NUCLEUS_LAYERS && drm_atomic_get_new_plane_state(state, plane))
+        next = drm_atomic_get_new_plane_state(state, plane);
+        if (next && l < NVKMS_KAPI_LAYER_MAX) {
             t->packet->event.changed |= BIT(l);
+            if (!l && next->crtc == cs->crtc && next->fb && next->fb->base.id)
+                has_primary = true;
+        }
     }
-    if (!primary_only || !images->fb[h][0] || !cs->active || cs->vrr_enabled ||
+    if (!primary_only || !has_primary || !cs->active || cs->vrr_enabled ||
         drm_atomic_crtc_needs_modeset(cs) || cs->mode.hdisplay != 3840 ||
         cs->mode.vdisplay != 2160 || (cs->mode.flags & DRM_MODE_FLAG_INTERLACE))
         return;
-    images->watch[h] = &t->watch;
+    config->primaryWatch[h] = &t->watch;
     t->packet->event.status = NUCLEUS_NO_START;
 }
 
 /* Called with the mapping lock held. No DRM locks or allocation here.
  * The worker unregisters under that same lock before accessing the result. */
 static void nucleus_start(struct nucleus_watch *watch, u64 begun,
-                          const struct nucleus_raster *obs)
+                          const struct nucleus_raster *raster)
 {
     struct nucleus_ticket *t = container_of(watch, struct nucleus_ticket, watch);
     struct nucleus_packet *p = t->packet;
@@ -936,22 +920,22 @@ static void nucleus_start(struct nucleus_watch *watch, u64 begun,
     spin_lock(&t->lock);
     p->event.observed = 1;
     p->event.begun = begun;
-    p->event.raster = obs->raster_timer;
+    p->event.raster = raster->raster_timer;
     p->event.status = NUCLEUS_LAYOUT;
     /* Only the independently checked progressive fixed mode. */
-    if (!obs->vrr && obs->htotal == 4400 && obs->vtotal == 2250 &&
-        obs->pixel_hz == 1188000000ULL) {
+    if (!raster->vrr && raster->htotal == 4400 && raster->vtotal == 2250 &&
+        raster->pixel_hz == 1188000000ULL) {
         p->event.status = NUCLEUS_RASTER_MISS;
-        if (nucleusInBlank(begun, obs->raster_timer, obs->to_active_ns, 333333)) {
+        if (nucleusInBlank(begun, raster->raster_timer, raster->to_active_ns, 333333)) {
             p->event.status = NUCLEUS_NO_CLOCK;
             ktime_get_snapshot_id(CLOCK_MONOTONIC, &now);
-            if (obs->qualified_clock && now.valid && obs->active_raw_ns &&
-                obs->active_raw_ns <= S64_MAX &&
-                !check_add_overflow((s64)obs->active_raw_ns,
+            if (raster->qualified_clock && now.valid && raster->active_raw_ns &&
+                raster->active_raw_ns <= S64_MAX &&
+                !check_add_overflow((s64)raster->active_raw_ns,
                     ktime_to_ns(ktime_sub(now.systime, now.monoraw)), &mono) &&
                 mono > 0) {
                 p->event.active_ns = mono;
-                p->event.error_ns = obs->clock_error_ns;
+                p->event.error_ns = raster->clock_error_ns;
                 p->event.status = NUCLEUS_SAMPLE;
             }
         }

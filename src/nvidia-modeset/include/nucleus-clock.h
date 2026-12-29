@@ -192,14 +192,10 @@ static inline struct NucleusProjection nucleusProject(
     return p;
 }
 /* Only program a bounded, unambiguously future GPU threshold. */
-static inline int nucleusDeadline(struct NucleusProjection p, NucleusNs now)
+static inline int nucleusDeadlineValid(struct NucleusProjection p, NucleusNs now)
 {
-    if (p.state != NUCLEUS_CLOCK_FUTURE && p.state != NUCLEUS_CLOCK_TRACKING)
-        return -1;
-    if (nucleusDistance(p.raw, now) <= p.error)
-        return 3;
-    if (p.raw < now)
-        return 2;
-    return p.raw - now <= 9000000 ? 1 : -1;
+    return p.state == NUCLEUS_CLOCK_FUTURE && p.raw > now &&
+           p.raw - now > p.error && p.error < 9000000 &&
+           p.raw - now <= 9000000 - p.error;
 }
 #endif

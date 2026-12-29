@@ -36,7 +36,7 @@ def imports(path):
 DRM = "nvidia-drm"
 MODESET = "nvidia-modeset"
 PAIR = (MODESET, DRM)
-HOOKS = {"nvNucleusBegin", "nvNucleusEnd", "nvNucleusUnwatch"}
+HOOKS = {"nvNucleusUnwatch"}
 
 
 def exports(path):
@@ -58,7 +58,8 @@ def validate(directory, target):
                 field(candidate, "version") == VERSION and
                 field(candidate, "vermagic") == field(stock, "vermagic") and
                 field(candidate, "srcversion") and
-                field(candidate, "srcversion") != field(stock, "srcversion"),
+                field(candidate, "srcversion") != field(stock, "srcversion") and
+                b"-nucleus-primary\0" in candidate.read_bytes(),
                 f"{name}: wrong driver, kernel ABI or stock image")
         actual = imports(candidate)
         bad = [symbol for symbol, crc in actual.items() if expected.get(symbol) != crc]

@@ -19,20 +19,12 @@ static inline int nucleusInBlank(unsigned long long start,
            start <= active && active - start < blank;
 }
 
-/* Per-layer hardware evidence. No slot stores a pointer to an image, fence
- * or DRM event. A later arm of the other slot does not end this one. */
+/* The watch belongs to a reserved DRM ticket until unwatch. The two
+ * primary notifier slots alternate independently on each head. */
 struct nucleus_slot {
-    unsigned long long id, baseline, begun;
-    unsigned int fb, accepted;
-};
-
-enum nucleus_slot_change {
-    NUCLEUS_CONFLICT = -1,
-    NUCLEUS_UNCHANGED = 0,
-    NUCLEUS_BOUND,
-    NUCLEUS_BEGUN,
-    NUCLEUS_CONFIRMED,
-    NUCLEUS_UNRESOLVED
+    struct nucleus_watch *watch;
+    unsigned long long baseline;
+    int accepted;
 };
 
 static inline unsigned long long nucleusTimer(const unsigned int w[6],
@@ -45,49 +37,35 @@ static inline unsigned long long nucleusTimer(const unsigned int w[6],
 }
 
 static inline void nucleusBind(struct nucleus_slot *slot,
-                               unsigned long long id, unsigned int fb,
+                               struct nucleus_watch *watch,
                                const unsigned int w[6])
 {
-    *slot = (struct nucleus_slot){ .id = id, .fb = fb,
-                                  .baseline = nucleusTimer(w, 2) };
+    *slot = (struct nucleus_slot){ .watch = watch, .baseline = nucleusTimer(w, 2) };
 }
 
 static inline void nucleusResolve(struct nucleus_slot *slot,
-                                  unsigned long long id, int success)
+                                  struct nucleus_watch *watch, int success)
 {
-    if (slot->id != id || !id)
+    if (slot->watch != watch || !watch)
         return;
-    if (success && slot->baseline && slot->fb)
+    if (success && slot->baseline)
         slot->accepted = 1;
     else
         *slot = (struct nucleus_slot){0};
 }
 
-/* A FINISHED sample never manufactures a start. Require a separate BEGUN
- * observation for this accepted generation. An inconsistent timer ends it. */
-static inline int nucleusObserve(struct nucleus_slot *slot,
-                                 const unsigned int w[6])
+/* Deliver exactly one fresh BEGUN. A fresh FINISHED retires the watch
+ * without manufacturing a start, even if a delayed read follows. */
+static inline unsigned long long nucleusObserve(struct nucleus_slot *slot,
+                                               const unsigned int w[6])
 {
-    unsigned long long timer;
+    unsigned long long begun;
     if (!slot->accepted)
-        return NUCLEUS_UNCHANGED;
-    timer = nucleusTimer(w, 1);
-    if (timer > slot->baseline) {
-        if (!slot->begun) {
-            slot->begun = timer;
-            return NUCLEUS_BEGUN;
-        }
-        if (timer != slot->begun) {
-            slot->accepted = 0;
-            return NUCLEUS_CONFLICT;
-        }
-    }
-    timer = nucleusTimer(w, 2);
-    if (timer <= slot->baseline)
-        return NUCLEUS_UNCHANGED;
-    slot->accepted = 0;
-    if (!slot->begun)
-        return NUCLEUS_UNRESOLVED;
-    return timer == slot->begun ? NUCLEUS_CONFIRMED : NUCLEUS_CONFLICT;
+        return 0;
+    begun = nucleusTimer(w, 1);
+    if (begun <= slot->baseline && nucleusTimer(w, 2) <= slot->baseline)
+        return 0;
+    *slot = (struct nucleus_slot){0};
+    return begun;
 }
 #endif

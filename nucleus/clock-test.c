@@ -150,16 +150,16 @@ int main(void)
     exercise(0);
     {
         struct NucleusProjection p = {10000000, 25000, NUCLEUS_CLOCK_FUTURE};
-        assert(nucleusDeadline(p, 999999) == -1);
-        assert(nucleusDeadline(p, 1000000) == 1);
-        assert(nucleusDeadline(p, 9974999) == 1);
-        assert(nucleusDeadline(p, 9975000) == 3);
-        assert(nucleusDeadline(p, 10025000) == 3);
-        assert(nucleusDeadline(p, 10025001) == 2);
+        assert(!nucleusDeadlineValid(p, 1024999));
+        assert(nucleusDeadlineValid(p, 1025000));
+        assert(nucleusDeadlineValid(p, 9974999));
+        assert(!nucleusDeadlineValid(p, 9975000));
+        assert(!nucleusDeadlineValid(p, 10000000));
+        assert(!nucleusDeadlineValid(p, 10025001));
         p.state = NUCLEUS_CLOCK_TRACKING;
-        assert(nucleusDeadline(p, 10025001) == 2);
+        assert(!nucleusDeadlineValid(p, 1025000));
         p.state = NUCLEUS_CLOCK_DISCONTINUITY;
-        assert(nucleusDeadline(p, 10025001) == -1);
+        assert(!nucleusDeadlineValid(p, 1025000));
     }
     exercise(36);
     exercise(-36);

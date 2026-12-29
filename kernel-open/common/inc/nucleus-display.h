@@ -12,44 +12,26 @@ struct nucleus_raster {
 };
 
 #define NUCLEUS_HEADS 4
-#define NUCLEUS_LAYERS 8
 /* Protected by nucleus_mapping_lock. The caller must unwatch before
  * reclaiming storage. A callback may only copy evidence and wake work. */
 struct nucleus_watch {
-    struct nucleus_watch *next;
-    unsigned long long id;
-    unsigned int head;
     void (*notify)(struct nucleus_watch *, unsigned long long begun,
                    const struct nucleus_raster *);
 };
 void nvNucleusUnwatch(struct nucleus_watch *watch);
-struct nucleus_images {
-    unsigned int fb[NUCLEUS_HEADS][NUCLEUS_LAYERS];
-    struct nucleus_watch *watch[NUCLEUS_HEADS];
-};
 
-struct nucleus_head {
-    const void *config;
-    unsigned long long id;
-    unsigned int fb[NUCLEUS_LAYERS];
-    struct nucleus_slot slots[NUCLEUS_LAYERS][2];
-};
-
-/* Embedded in the KAPI device. The Linux provider serializes access.
- * The config address is only compared during the synchronous apply. */
+/* Embedded in the KAPI device. Revoke drains callbacks before unmap. */
 struct nucleus_mapping {
     struct nucleus_mapping *next;
-    const void *owner;
     const unsigned char *primary;
-    unsigned int gpu, heads, head_stride, layer_stride, slot_stride;
-    struct nucleus_head head[NUCLEUS_HEADS];
+    unsigned int gpu, heads, head_stride, slot_stride;
+    struct nucleus_slot slots[NUCLEUS_HEADS][2];
 };
 
-unsigned long long nvNucleusBegin(const void *owner, const void *config,
-                                  unsigned int mask, const struct nucleus_images *images);
-void nvNucleusEnd(const void *owner, const void *config, unsigned long long id, int ok);
-void nvNucleusBind(struct nucleus_mapping *map, const void *config,
-                   unsigned int head, unsigned int layer, unsigned int slot, int enabled);
+void nvNucleusBind(struct nucleus_mapping *map, unsigned int head, unsigned int slot,
+                   struct nucleus_watch *watch, int enabled);
+void nvNucleusResolve(struct nucleus_mapping *map, unsigned int head,
+                      struct nucleus_watch *watch, int ok);
 void nvNucleusReset(struct nucleus_mapping *map);
 
 void nvNucleusPublish(struct nucleus_mapping *map);

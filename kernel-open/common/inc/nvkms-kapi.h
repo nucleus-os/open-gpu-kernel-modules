@@ -469,6 +469,7 @@ struct NvKmsKapiHeadRequestedConfig {
 struct NvKmsKapiRequestedModeSetConfig {
     NvU32 headsMask;
     NvU64 earliestPTimer; /* Single-head primary flip only. */
+    struct nucleus_watch *primaryWatch[NVKMS_KAPI_MAX_HEADS];
     struct NvKmsKapiHeadRequestedConfig
         headRequestedConfig[NVKMS_KAPI_MAX_HEADS];
 };

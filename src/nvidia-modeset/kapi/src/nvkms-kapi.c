@@ -592,11 +592,8 @@ static NvBool KmsAllocateDevice(struct NvKmsKapiDevice *device)
     ct_assert(NVKMS_MAIN_LAYER == 0);
     ct_assert(NVKMS_KAPI_MAX_NOTIFERS_PER_LAYER == 2);
     ct_assert(NVKMS_KAPI_MAX_HEADS == NUCLEUS_HEADS);
-    ct_assert(NVKMS_MAX_LAYERS_PER_HEAD == NUCLEUS_LAYERS);
     if (device->notifier.pLinearAddress && device->numHeads <= NVKMS_KAPI_MAX_HEADS) {
         device->rasterMapping.primary = device->notifier.pLinearAddress;
-        device->rasterMapping.owner = device;
-        device->rasterMapping.layer_stride = NVKMS_KAPI_NOTIFIER_OFFSET(0, 1, 0);
         device->rasterMapping.gpu = device->gpuId;
         device->rasterMapping.heads = device->numHeads;
         device->rasterMapping.head_stride = NVKMS_KAPI_NOTIFIER_OFFSET(1, 0, 0);
@@ -3685,9 +3682,11 @@ static NvBool KmsFlip(
             if (status != NV_TRUE) {
                 goto done;
             }
-            if (commit && previous != device->layerState[head][layer].currFlipNotifierIndex) {
-                nvNucleusBind(&device->rasterMapping, requestedConfig, head, layer,
+            if (commit && layer == NVKMS_MAIN_LAYER &&
+                previous != device->layerState[head][layer].currFlipNotifierIndex) {
+                nvNucleusBind(&device->rasterMapping, head,
                               device->layerState[head][layer].currFlipNotifierIndex,
+                              requestedConfig->primaryWatch[head],
                               layerRequestedConfig->config.surface != NULL);
             }
         }
@@ -3844,6 +3843,13 @@ static NvBool KmsFlip(
       }
 
 done:
+    if (commit) {
+        for (head = 0; head < ARRAY_LEN(requestedConfig->primaryWatch); head++) {
+            if (requestedConfig->primaryWatch[head])
+                nvNucleusResolve(&device->rasterMapping, head,
+                                 requestedConfig->primaryWatch[head], status);
+        }
+    }
 
     nvKmsKapiFree(params);
 
@@ -4215,8 +4221,8 @@ NvBool nvKmsKapiGetFunctionsTableInternal
         return NV_FALSE;
     }
 
-    if (nvkms_strcmp(funcsTable->versionString, NV_VERSION_STRING "-nucleus-ptimer") != 0) {
-        funcsTable->versionString = NV_VERSION_STRING "-nucleus-ptimer";
+    if (nvkms_strcmp(funcsTable->versionString, NV_VERSION_STRING "-nucleus-primary") != 0) {
+        funcsTable->versionString = NV_VERSION_STRING "-nucleus-primary";
         return NV_FALSE;
     }
 

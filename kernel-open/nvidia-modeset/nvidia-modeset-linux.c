@@ -1950,124 +1950,72 @@ static void nucleusRead(const void *slot, u32 words[6])
  * any raster reader before KAPI tears down the CPU mapping. */
 static DEFINE_SPINLOCK(nucleus_mapping_lock);
 static struct nucleus_mapping *nucleus_mappings;
-static u64 nucleus_serial;
-static struct nucleus_watch *nucleus_watches;
+
+static void nucleusResolveHead(struct nucleus_mapping *map, unsigned int h,
+                               struct nucleus_watch *watch, int ok)
+{
+    unsigned int s;
+    for (s = 0; s < 2; s++)
+        nucleusResolve(&map->slots[h][s], watch, ok);
+}
 
 void nvNucleusUnwatch(struct nucleus_watch *watch)
-{
-    unsigned long flags;
-    struct nucleus_watch **link;
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    for (link = &nucleus_watches; *link; link = &(*link)->next) {
-        if (*link == watch) {
-            *link = watch->next;
-            break;
-        }
-    }
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
-}
-EXPORT_SYMBOL_GPL(nvNucleusUnwatch);
-
-unsigned long long nvNucleusBegin(const void *owner, const void *config,
-                                  unsigned int mask, const struct nucleus_images *images)
 {
     struct nucleus_mapping *map;
     unsigned long flags;
     unsigned int h;
-    u64 id;
 
     spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    id = ++nucleus_serial;
-    for (h = 0; h < NUCLEUS_HEADS; h++) {
-        struct nucleus_watch *w = images->watch[h];
-        if (!w || !(mask & BIT(h)))
-            continue;
-        w->id = id;
-        w->head = h;
-        w->next = nucleus_watches;
-        nucleus_watches = w;
-    }
-    for (map = nucleus_mappings; map; map = map->next) {
-        if (map->owner != owner)
-            continue;
-        for (h = 0; h < map->heads; h++) {
-            struct nucleus_head *head = &map->head[h];
-            if (!(mask & BIT(h)))
-                continue;
-            if (head->config) {
-                /* Concurrent applies on one head have ambiguous order. */
-                memset(head, 0, sizeof(*head));
-                continue;
-            }
-            head->id = id;
-            head->config = config;
-            memcpy(head->fb, images->fb[h], sizeof(head->fb));
-        }
-    }
+    for (map = nucleus_mappings; map; map = map->next)
+        for (h = 0; h < map->heads; h++)
+            nucleusResolveHead(map, h, watch, 0);
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
-    return id;
 }
-EXPORT_SYMBOL_GPL(nvNucleusBegin);
+EXPORT_SYMBOL_GPL(nvNucleusUnwatch);
 
-void nvNucleusEnd(const void *owner, const void *config, unsigned long long id, int ok)
+void nvNucleusResolve(struct nucleus_mapping *map, unsigned int h,
+                      struct nucleus_watch *watch, int ok)
 {
-    struct nucleus_mapping *map;
     unsigned long flags;
-    unsigned int h, l, s;
 
     spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    for (map = nucleus_mappings; map; map = map->next) {
-        if (map->owner != owner)
-            continue;
-        for (h = 0; h < map->heads; h++) {
-            struct nucleus_head *head = &map->head[h];
-            if (head->config != config || head->id != id)
-                continue;
-            for (l = 0; l < NUCLEUS_LAYERS; l++)
-                for (s = 0; s < 2; s++)
-                    nucleusResolve(&head->slots[l][s], id, ok);
-            head->config = NULL;
-            head->id = 0;
-        }
-    }
+    if (h < map->heads)
+        nucleusResolveHead(map, h, watch, ok);
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
 }
-EXPORT_SYMBOL_GPL(nvNucleusEnd);
 
 void nvNucleusReset(struct nucleus_mapping *map)
 {
     unsigned long flags;
     spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    memset(map->head, 0, sizeof(map->head));
+    memset(map->slots, 0, sizeof(map->slots));
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
 }
 
 static const void *nucleusAddress(struct nucleus_mapping *map, unsigned int h,
-                                  unsigned int l, unsigned int s)
+                                  unsigned int s)
 {
-    return map->primary + h * map->head_stride + l * map->layer_stride +
-           s * map->slot_stride;
+    return map->primary + h * map->head_stride + s * map->slot_stride;
 }
 
-void nvNucleusBind(struct nucleus_mapping *map, const void *config,
-                   unsigned int h, unsigned int l, unsigned int s, int enabled)
+void nvNucleusBind(struct nucleus_mapping *map, unsigned int h, unsigned int s,
+                   struct nucleus_watch *watch, int enabled)
 {
-    struct nucleus_head *head;
-    struct nucleus_slot *slot;
     unsigned long flags;
     u32 words[6];
 
     spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    if (!map->owner || h >= map->heads || l >= NUCLEUS_LAYERS || s >= 2)
+    if (!map->primary || h >= map->heads || s >= 2)
         goto out;
-    head = &map->head[h];
-    if (!enabled || head->config != config) {
-        memset(head->slots[l], 0, sizeof(head->slots[l]));
-        goto out;
+    if (!enabled) {
+        memset(map->slots[h], 0, sizeof(map->slots[h]));
+    } else if (!watch) {
+        /* Even an unobserved flip invalidates the slot it reuses. */
+        map->slots[h][s] = (struct nucleus_slot){0};
+    } else {
+        nucleusRead(nucleusAddress(map, h, s), words);
+        nucleusBind(&map->slots[h][s], watch, words);
     }
-    slot = &head->slots[l][s];
-    nucleusRead(nucleusAddress(map, h, l, s), words);
-    nucleusBind(slot, head->id, head->fb[l], words);
 out:
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
 }
@@ -2090,9 +2038,8 @@ void nvNucleusRevoke(struct nucleus_mapping *map)
         if (*link == map) {
             *link = map->next;
             map->next = NULL;
-            map->owner = NULL;
             map->primary = NULL;
-            memset(map->head, 0, sizeof(map->head));
+            memset(map->slots, 0, sizeof(map->slots));
             break;
         }
     }
@@ -2104,12 +2051,12 @@ unsigned long long nvNucleusRawNs(void)
     return ktime_get_raw_ns();
 }
 
-void nvNucleusRaster(const struct nucleus_raster *obs)
+void nvNucleusRaster(const struct nucleus_raster *raster)
 {
-    const unsigned int gpu = obs->gpu, head = obs->head;
+    const unsigned int gpu = raster->gpu, head = raster->head;
     struct nucleus_mapping *map, *match = NULL;
     unsigned long flags;
-    unsigned int l, s;
+    unsigned int s;
 
     spin_lock_irqsave(&nucleus_mapping_lock, flags);
     for (map = nucleus_mappings; map; map = map->next) {
@@ -2119,27 +2066,20 @@ void nvNucleusRaster(const struct nucleus_raster *obs)
             goto out; /* Ambiguous owner during transition. */
         match = map;
     }
-    if (match) {
-        for (l = 0; l < NUCLEUS_LAYERS; l++) {
-            for (s = 0; s < 2; s++) {
-                struct nucleus_slot *slot = &match->head[head].slots[l][s];
-                u32 words[6];
-                int change;
-                if (!slot->accepted)
-                    continue;
-                nucleusRead(nucleusAddress(match, head, l, s), words);
-                change = nucleusObserve(slot, words);
-                if (!l && change == NUCLEUS_BEGUN) {
-                    struct nucleus_watch *w;
-                    for (w = nucleus_watches; w; w = w->next) {
-                        if (w->id == slot->id && w->head == head) {
-                            w->notify(w, slot->begun, obs);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+    if (!match)
+        goto out;
+    for (s = 0; s < 2; s++) {
+        struct nucleus_slot *slot = &match->slots[head][s];
+        struct nucleus_watch *watch = slot->watch;
+        u32 words[6];
+        u64 begun;
+
+        if (!slot->accepted)
+            continue;
+        nucleusRead(nucleusAddress(match, head, s), words);
+        begun = nucleusObserve(slot, words);
+        if (begun)
+            watch->notify(watch, begun, raster);
     }
 out:
     spin_unlock_irqrestore(&nucleus_mapping_lock, flags);

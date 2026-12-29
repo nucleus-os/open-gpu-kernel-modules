@@ -28,7 +28,7 @@ jobs:
             ':!src/nvidia-modeset/src/nvkms.c' ':!src/nvidia-modeset/include/nvkms-evo.h' \
             ':!src/nvidia-modeset/include/nucleus-raster.h' ':!src/nvidia-modeset/include/nucleus-clock.h'
           cmp kernel-open/common/inc/nvkms-kapi.h src/nvidia-modeset/kapi/interface/nvkms-kapi.h
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^719c1e8749f37f36920ae03500f3eb0dc9297393 '
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^f5bd755197a54771c0363d0df633c307bf8ccf21 '
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/cursor-test.c -o "$RUNNER_TEMP/cursor-test"
           "$RUNNER_TEMP/cursor-test"
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/notifier-test.c -o "$RUNNER_TEMP/notifier-test"
