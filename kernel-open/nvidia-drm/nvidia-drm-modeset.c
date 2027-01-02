@@ -27,7 +27,7 @@
 #include "nvidia-drm-priv.h"
 #include "nvidia-drm-modeset.h"
 #include "nvidia-drm-fb.h"
-#include "nucleus-display.h"
+#include "bitmeadow-display.h"
 #include "nvidia-drm-connector.h"
 #include "nvidia-drm-crtc.h"
 #include "nvidia-drm-os-interface.h"
@@ -51,7 +51,7 @@
 #endif
 
 #include <linux/dma-fence.h>
-#include "nucleus-cursor.h"
+#include "bitmeadow-cursor.h"
 
 struct nv_drm_atomic_state {
     struct NvKmsKapiRequestedModeSetConfig config;
@@ -405,7 +405,7 @@ static int __nv_drm_get_syncpt_data(
  * The function nv_drm_atomic_apply_modeset_config() is getting called
  * at stages (1) and (4) after drm_atomic_helper_swap_state().
  */
-static void nucleus_prepare(nv_drm_atomic_state_base_t *,
+static void bitmeadow_prepare(nv_drm_atomic_state_base_t *,
                             struct NvKmsKapiRequestedModeSetConfig *,
                             struct drm_crtc_state *, struct drm_crtc_state *);
 static int
@@ -466,7 +466,7 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
             }
 
             if (nv_new_crtc_state->ticket)
-                nucleus_prepare(state, requested_config, old_crtc_state, new_crtc_state);
+                bitmeadow_prepare(state, requested_config, old_crtc_state, new_crtc_state);
             nv_new_crtc_state->nv_flip->event = new_crtc_state->event;
             nv_new_crtc_state->nv_flip->pending_events = 0;
             new_crtc_state->event = NULL;
@@ -481,7 +481,7 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
 
                 nv_new_crtc_state->nv_flip->allows_cursor_motion =
                     nv_new_crtc_state->earliest &&
-                    (!cursor || nucleus_same_cursor(
+                    (!cursor || bitmeadow_same_cursor(
                         drm_atomic_get_old_plane_state(state, crtc->cursor), cursor));
                 if (nv_drm_vblank_module_param && nv_new_crtc_state->nv_flip->event != NULL) {
                     drm_crtc_vblank_get(crtc);
@@ -573,7 +573,7 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
 
 /* CRTC modeset locks exclude another submitter from check through swap.
  * Completion may remove the flip concurrently. Never retain its pointer. */
-static bool nucleus_motion_window(struct nv_drm_crtc *head)
+static bool bitmeadow_motion_window(struct nv_drm_crtc *head)
 {
     bool allowed = false;
 
@@ -589,7 +589,7 @@ static bool nucleus_motion_window(struct nv_drm_crtc *head)
 
 /* Only a position store can cross a pending timed primary. There is no
  * second flip, buffer transfer, out-fence or completion event to order. */
-static bool nucleus_cursor_motion(nv_drm_atomic_state_base_t *state)
+static bool bitmeadow_cursor_motion(nv_drm_atomic_state_base_t *state)
 {
     struct drm_plane *plane;
     struct drm_plane_state *old, *next, *motion = NULL;
@@ -603,7 +603,7 @@ static bool nucleus_cursor_motion(nv_drm_atomic_state_base_t *state)
 
     for_each_oldnew_plane_in_state(state, plane, old, next, i) {
         if (motion || plane->type != DRM_PLANE_TYPE_CURSOR ||
-            !nucleus_same_cursor(old, next) || next->crtc->cursor != plane ||
+            !bitmeadow_same_cursor(old, next) || next->crtc->cursor != plane ||
             (old->crtc_x == next->crtc_x && old->crtc_y == next->crtc_y) ||
             to_nv_drm_plane_state(next)->fd_user_ptr)
             return false;
@@ -629,7 +629,7 @@ static bool nucleus_cursor_motion(nv_drm_atomic_state_base_t *state)
             return false;
     }
     return drm_atomic_get_new_crtc_state(state, motion->crtc) &&
-           nucleus_motion_window(to_nv_crtc(motion->crtc));
+           bitmeadow_motion_window(to_nv_crtc(motion->crtc));
 }
 
 int nv_drm_atomic_check(struct drm_device *dev,
@@ -758,7 +758,7 @@ int nv_drm_atomic_check(struct drm_device *dev,
                (crtc->cursor ? drm_plane_mask(crtc->cursor) : 0))))
             goto done;
     }
-    to_nv_atomic_state(state)->cursor_motion = nucleus_cursor_motion(state);
+    to_nv_atomic_state(state)->cursor_motion = bitmeadow_cursor_motion(state);
     ret = nv_drm_atomic_apply_modeset_config(dev,
                                              state, false /* commit */);
 
@@ -864,7 +864,7 @@ static void __nv_drm_handle_flip_event(struct nv_drm_crtc *nv_crtc)
 
 /* Private event v1. drm_pending_event must be first: DRM owns and
  * frees the entire allocation after send, including on file close. */
-struct nucleus_packet {
+struct bitmeadow_packet {
     struct drm_pending_event pending;
     struct {
         struct drm_event base;
@@ -874,16 +874,16 @@ struct nucleus_packet {
     } event;
 };
 
-static void nucleus_prepare(nv_drm_atomic_state_base_t *state,
+static void bitmeadow_prepare(nv_drm_atomic_state_base_t *state,
                             struct NvKmsKapiRequestedModeSetConfig *config,
                             struct drm_crtc_state *old, struct drm_crtc_state *cs)
 {
-    struct nucleus_ticket *t = to_nv_crtc_state(cs)->ticket;
+    struct bitmeadow_ticket *t = to_nv_crtc_state(cs)->ticket;
     unsigned int h = to_nv_crtc(cs->crtc)->head;
     struct drm_plane *plane;
     bool primary_only = true, has_primary = false;
 
-    if (h >= NUCLEUS_HEADS)
+    if (h >= BITMEADOW_HEADS)
         return;
     drm_for_each_plane_mask(plane, cs->crtc->dev, old->plane_mask | cs->plane_mask) {
         unsigned int l = to_nv_plane(plane)->layer_idx;
@@ -904,16 +904,16 @@ static void nucleus_prepare(nv_drm_atomic_state_base_t *state,
         cs->mode.vdisplay != 2160 || (cs->mode.flags & DRM_MODE_FLAG_INTERLACE))
         return;
     config->primaryWatch[h] = &t->watch;
-    t->packet->event.status = NUCLEUS_NO_START;
+    t->packet->event.status = BITMEADOW_NO_START;
 }
 
 /* Called with the mapping lock held. No DRM locks or allocation here.
  * The worker unregisters under that same lock before accessing the result. */
-static void nucleus_start(struct nucleus_watch *watch, u64 begun,
-                          const struct nucleus_raster *raster)
+static void bitmeadow_start(struct bitmeadow_watch *watch, u64 begun,
+                          const struct bitmeadow_raster *raster)
 {
-    struct nucleus_ticket *t = container_of(watch, struct nucleus_ticket, watch);
-    struct nucleus_packet *p = t->packet;
+    struct bitmeadow_ticket *t = container_of(watch, struct bitmeadow_ticket, watch);
+    struct bitmeadow_packet *p = t->packet;
     struct system_time_snapshot now;
     s64 mono;
 
@@ -921,13 +921,13 @@ static void nucleus_start(struct nucleus_watch *watch, u64 begun,
     p->event.observed = 1;
     p->event.begun = begun;
     p->event.raster = raster->raster_timer;
-    p->event.status = NUCLEUS_LAYOUT;
+    p->event.status = BITMEADOW_LAYOUT;
     /* Only the independently checked progressive fixed mode. */
     if (!raster->vrr && raster->htotal == 4400 && raster->vtotal == 2250 &&
         raster->pixel_hz == 1188000000ULL) {
-        p->event.status = NUCLEUS_RASTER_MISS;
-        if (nucleusInBlank(begun, raster->raster_timer, raster->to_active_ns, 333333)) {
-            p->event.status = NUCLEUS_NO_CLOCK;
+        p->event.status = BITMEADOW_RASTER_MISS;
+        if (bitmeadowInBlank(begun, raster->raster_timer, raster->to_active_ns, 333333)) {
+            p->event.status = BITMEADOW_NO_CLOCK;
             ktime_get_snapshot_id(CLOCK_MONOTONIC, &now);
             if (raster->qualified_clock && now.valid && raster->active_raw_ns &&
                 raster->active_raw_ns <= S64_MAX &&
@@ -936,7 +936,7 @@ static void nucleus_start(struct nucleus_watch *watch, u64 begun,
                 mono > 0) {
                 p->event.active_ns = mono;
                 p->event.error_ns = raster->clock_error_ns;
-                p->event.status = NUCLEUS_SAMPLE;
+                p->event.status = BITMEADOW_SAMPLE;
             }
         }
     }
@@ -946,30 +946,30 @@ static void nucleus_start(struct nucleus_watch *watch, u64 begun,
     spin_unlock(&t->lock);
 }
 
-void nucleus_ticket_work(struct work_struct *work)
+void bitmeadow_ticket_work(struct work_struct *work)
 {
-    struct nucleus_ticket *t = container_of(to_delayed_work(work),
-                                            struct nucleus_ticket, work);
-    nvNucleusUnwatch(&t->watch);
+    struct bitmeadow_ticket *t = container_of(to_delayed_work(work),
+                                            struct bitmeadow_ticket, work);
+    nvBitmeadowUnwatch(&t->watch);
     drm_send_event(t->dev, &t->packet->pending);
     t->packet = NULL;
     atomic_set_release(&t->busy, 0);
 }
 
-void nucleus_ticket_destroy(struct nucleus_ticket *t)
+void bitmeadow_ticket_destroy(struct bitmeadow_ticket *t)
 {
-    nvNucleusUnwatch(&t->watch);
+    nvBitmeadowUnwatch(&t->watch);
     cancel_delayed_work_sync(&t->work);
     if (t->packet)
         drm_event_cancel_free(t->dev, &t->packet->pending);
 }
 
-static int nucleus_reserve(struct drm_crtc_state *state)
+static int bitmeadow_reserve(struct drm_crtc_state *state)
 {
     struct nv_drm_crtc *c = to_nv_crtc(state->crtc);
     struct drm_pending_vblank_event *flip = state->event;
-    struct nucleus_packet *p;
-    struct nucleus_ticket *t = NULL;
+    struct bitmeadow_packet *p;
+    struct bitmeadow_ticket *t = NULL;
     unsigned int n;
     int ret;
 
@@ -993,7 +993,7 @@ static int nucleus_reserve(struct drm_crtc_state *state)
     p->event.base.length = sizeof(p->event);
     p->event.crtc = state->crtc->base.id;
     p->event.cookie = flip->event.vbl.user_data;
-    p->event.status = NUCLEUS_LAYOUT;
+    p->event.status = BITMEADOW_LAYOUT;
     t->dev = state->crtc->dev;
     ret = drm_event_reserve_init(t->dev, flip->base.file_priv,
                                  &p->pending, &p->event.base);
@@ -1002,7 +1002,7 @@ static int nucleus_reserve(struct drm_crtc_state *state)
         goto fail;
     }
     t->packet = p;
-    t->watch.notify = nucleus_start;
+    t->watch.notify = bitmeadow_start;
     t->armed = false;
     to_nv_crtc_state(state)->ticket = t;
     return 0;
@@ -1012,13 +1012,13 @@ fail:
 }
 
 /* No observation can escape before the swap and apply outcome. */
-static void nucleus_finish(nv_drm_atomic_state_base_t *state, bool swapped, int rc)
+static void bitmeadow_finish(nv_drm_atomic_state_base_t *state, bool swapped, int rc)
 {
     struct drm_crtc *crtc;
     struct drm_crtc_state *cs;
     int i;
     for_each_new_crtc_in_state(state, crtc, cs, i) {
-        struct nucleus_ticket *t = to_nv_crtc_state(cs)->ticket;
+        struct bitmeadow_ticket *t = to_nv_crtc_state(cs)->ticket;
         unsigned long flags;
         if (!t)
             continue;
@@ -1031,10 +1031,10 @@ static void nucleus_finish(nv_drm_atomic_state_base_t *state, bool swapped, int 
         }
         spin_lock_irqsave(&t->lock, flags);
         if (rc)
-            t->packet->event.status = NUCLEUS_APPLY_FAILED;
+            t->packet->event.status = BITMEADOW_APPLY_FAILED;
         t->armed = true;
         schedule_delayed_work(&t->work,
-            t->packet->event.status == NUCLEUS_NO_START ? msecs_to_jiffies(50) : 0);
+            t->packet->event.status == BITMEADOW_NO_START ? msecs_to_jiffies(50) : 0);
         spin_unlock_irqrestore(&t->lock, flags);
     }
 }
@@ -1050,7 +1050,7 @@ static void nucleus_finish(nv_drm_atomic_state_base_t *state, bool swapped, int 
  * flip completion paths do not take it. Keep the reference before enqueue
  * even if completion beats apply's return and uses the software clock.
  */
-static struct mutex *nucleus_order_vblank_work(nv_drm_atomic_state_base_t *state)
+static struct mutex *bitmeadow_order_vblank_work(nv_drm_atomic_state_base_t *state)
 {
     struct drm_crtc *crtc;
     struct drm_crtc_state *cs;
@@ -1142,16 +1142,16 @@ int nv_drm_atomic_commit(struct drm_device *dev,
 
     for_each_new_crtc_in_state(state, crtc, crtc_state, i) {
         if (to_nv_crtc_state(crtc_state)->observe) {
-            ret = nucleus_reserve(crtc_state);
+            ret = bitmeadow_reserve(crtc_state);
             if (ret) {
-                nucleus_finish(state, false, ret);
+                bitmeadow_finish(state, false, ret);
                 return ret;
             }
         }
     }
     ret = drm_atomic_helper_swap_state(state, false /* stall */);
     if (WARN_ON(ret != 0)) {
-        nucleus_finish(state, false, ret);
+        bitmeadow_finish(state, false, ret);
         return ret;
     }
 
@@ -1175,11 +1175,11 @@ int nv_drm_atomic_commit(struct drm_device *dev,
      */
 
     if (nonblock && nv_drm_vblank_module_param)
-        vblank_work = nucleus_order_vblank_work(state);
+        vblank_work = bitmeadow_order_vblank_work(state);
     ret = nv_drm_atomic_apply_modeset_config(dev, state, true);
     if (vblank_work)
         mutex_unlock(vblank_work);
-    nucleus_finish(state, true, ret);
+    bitmeadow_finish(state, true, ret);
     if (ret != 0) {
         NV_DRM_DEV_LOG_ERR(
             nv_dev,

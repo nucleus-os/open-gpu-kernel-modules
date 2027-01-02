@@ -2454,7 +2454,7 @@ static void nv_drm_crtc_destroy(struct drm_crtc *crtc)
 
     unsigned int i;
     for (i = 0; i < ARRAY_SIZE(nv_crtc->tickets); i++)
-        nucleus_ticket_destroy(&nv_crtc->tickets[i]);
+        bitmeadow_ticket_destroy(&nv_crtc->tickets[i]);
     drm_crtc_cleanup(crtc);
 
     nv_drm_free(nv_crtc);
@@ -3431,9 +3431,9 @@ static struct drm_crtc *__nv_drm_crtc_create(struct nv_drm_device *nv_dev,
     {
         unsigned int n;
         for (n = 0; n < ARRAY_SIZE(nv_crtc->tickets); n++) {
-            struct nucleus_ticket *ticket = &nv_crtc->tickets[n];
+            struct bitmeadow_ticket *ticket = &nv_crtc->tickets[n];
             spin_lock_init(&ticket->lock);
-            INIT_DELAYED_WORK(&ticket->work, nucleus_ticket_work);
+            INIT_DELAYED_WORK(&ticket->work, bitmeadow_ticket_work);
         }
     }
     mutex_init(&nv_crtc->vblank_q_lock);

@@ -10,7 +10,7 @@ struct drm_plane_state {
     int zpos, normalized_zpos, color_encoding, color_range;
     int color_pipeline, scaling_filter;
 };
-#include "../kernel-open/nvidia-drm/nucleus-cursor.h"
+#include "../kernel-open/nvidia-drm/bitmeadow-cursor.h"
 
 int main(void)
 {
@@ -18,11 +18,11 @@ int main(void)
     struct drm_plane_state move = old;
     move.crtc_x = -4;
     move.crtc_y = 72;
-    assert(nucleus_same_cursor(&old, &move));
+    assert(bitmeadow_same_cursor(&old, &move));
 #define REJECT(field, value) do {                       \
     struct drm_plane_state changed = move;              \
     changed.field = (value);                            \
-    assert(!nucleus_same_cursor(&old, &changed));       \
+    assert(!bitmeadow_same_cursor(&old, &changed));       \
 } while (0)
     REJECT(fb, 0);
     REJECT(fb, 3);
@@ -38,5 +38,5 @@ int main(void)
     REJECT(rotation, 2);
     REJECT(scaling_filter, 1);
     old.fb = move.fb = 0;
-    assert(!nucleus_same_cursor(&old, &move));
+    assert(!bitmeadow_same_cursor(&old, &move));
 }

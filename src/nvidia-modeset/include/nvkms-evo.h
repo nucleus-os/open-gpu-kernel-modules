@@ -300,7 +300,7 @@ void nvUnbloatHwModeTimingsEvo(NVHwModeTimingsEvoPtr pTimings, NvU32 factor);
 NvBool nvReadCRC32Evo(NVDispEvoPtr pDispEvo, NvU32 head,
                       CRC32NotifierCrcOut *crcOut /* out */);
 struct NvKmsFlipRequestOneHead;
-NvBool nvNucleusCheckTime(NVDevEvoPtr dev, const struct NvKmsFlipRequestOneHead *request);
+NvBool nvBitmeadowCheckTime(NVDevEvoPtr dev, const struct NvKmsFlipRequestOneHead *request);
 
 NvBool nvFreeDevEvo(NVDevEvoPtr pDevEvo);
 NVDevEvoPtr nvAllocDevEvo(const struct NvKmsAllocDeviceRequest *pRequest,

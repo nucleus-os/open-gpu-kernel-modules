@@ -1,16 +1,16 @@
 /* SPDX-License-Identifier: MIT */
-#ifndef NUCLEUS_RASTER_H
-#define NUCLEUS_RASTER_H
+#ifndef BITMEADOW_RASTER_H
+#define BITMEADOW_RASTER_H
 
 /* Validated raster timings count from VSYNC. Sample after line zero
  * where possible, always inside the inclusive blank interval. */
-static inline unsigned int nvNucleusTriggerLine(unsigned int blankEnd)
+static inline unsigned int nvBitmeadowTriggerLine(unsigned int blankEnd)
 {
     return blankEnd ? 1 : 0;
 }
 
 /* Preserve NVKMS truncation per line. Horizontal total is 16 bits. */
-static inline unsigned long long nvNucleusActiveOffset(
+static inline unsigned long long nvBitmeadowActiveOffset(
     unsigned int blankEnd, unsigned int trigger, unsigned int horizontal,
     unsigned long long pixelHz)
 {

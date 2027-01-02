@@ -2584,7 +2584,7 @@ static NvBool Flip(struct NvKmsPerOpen *pOpen,
 
     if (pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE && !pRequest->commit &&
         numFlipHeads == 1 && pFlipHead->flip.layer[NVKMS_MAIN_LAYER].timeStamp &&
-        !nvNucleusCheckTime(pDevEvo, pFlipHead))
+        !nvBitmeadowCheckTime(pDevEvo, pFlipHead))
         return FALSE;
     return nvHsIoctlFlip(pDevEvo, pOpenDev,
                          pFlipHead, numFlipHeads,

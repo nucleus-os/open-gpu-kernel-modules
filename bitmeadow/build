@@ -12,18 +12,18 @@ symbols=${2:-$stock/Module.symvers}
     echo "Missing 620.85.02 DKMS symbols or headers for $kernel" >&2; exit 1;
 }
 git diff --quiet HEAD -- kernel-open src || { echo "Commit driver changes first" >&2; exit 1; }
-out=$PWD/nucleus/out/$kernel
+out=$PWD/bitmeadow/out/$kernel
 mkdir -p "$out"
 work=$(mktemp -d "$out/build.XXXXXXXX")
 echo "Isolated DKMS tree: $work"
-name=nucleus-nvidia-display
-version=620.85.02.nucleus29
+name=bitmeadow-nvidia-display
+version=620.85.02.bitmeadow30
 src=$work/src/$name-$version
 mkdir -p "$src" "$work/dkms"
 git archive HEAD Makefile utils.mk version.mk nv-compiler.sh src/common src/nvidia-modeset \
     src/nvidia/arch/nvalloc/unix/include kernel-open/{Kbuild,Makefile,conftest.sh,count-lines.mk,header-presence-tests.mk,pahole.sh,common,nvidia-drm,nvidia-modeset} | tar -x -C "$src"
-install -m644 nucleus/dkms.conf "$src/"
-install -m755 nucleus/refuse-install nucleus/build-display "$src/"
+install -m644 bitmeadow/dkms.conf "$src/"
+install -m755 bitmeadow/refuse-install bitmeadow/build-display "$src/"
 install -m644 COPYING "$src/"
 # Package only source. Supply per-kernel symbols separately on each build.
 git log -1 --format=%ct -- kernel-open src > "$src/build-epoch"

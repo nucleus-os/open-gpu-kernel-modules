@@ -52,7 +52,7 @@
 #include "conftest.h"
 #include "nv-procfs.h"
 #include "nv-kthread-q.h"
-#include "nucleus-display.h"
+#include "bitmeadow-display.h"
 #include "nv-time.h"
 #include "nv-timer.h"
 #include "nv-lock.h"
@@ -1929,7 +1929,7 @@ static void nvkms_read_config_file_locked(void)
  * NVKMS KAPI functions
  ************************************************************************/
 
-static void nucleusRead(const void *slot, u32 words[6])
+static void bitmeadowRead(const void *slot, u32 words[6])
 {
     const u32 *p = slot;
 
@@ -1948,93 +1948,93 @@ static void nucleusRead(const void *slot, u32 words[6])
 
 /* No driver calls, waits or allocations under this lock. Revoke drains
  * any raster reader before KAPI tears down the CPU mapping. */
-static DEFINE_SPINLOCK(nucleus_mapping_lock);
-static struct nucleus_mapping *nucleus_mappings;
+static DEFINE_SPINLOCK(bitmeadow_mapping_lock);
+static struct bitmeadow_mapping *bitmeadow_mappings;
 
-static void nucleusResolveHead(struct nucleus_mapping *map, unsigned int h,
-                               struct nucleus_watch *watch, int ok)
+static void bitmeadowResolveHead(struct bitmeadow_mapping *map, unsigned int h,
+                               struct bitmeadow_watch *watch, int ok)
 {
     unsigned int s;
     for (s = 0; s < 2; s++)
-        nucleusResolve(&map->slots[h][s], watch, ok);
+        bitmeadowResolve(&map->slots[h][s], watch, ok);
 }
 
-void nvNucleusUnwatch(struct nucleus_watch *watch)
+void nvBitmeadowUnwatch(struct bitmeadow_watch *watch)
 {
-    struct nucleus_mapping *map;
+    struct bitmeadow_mapping *map;
     unsigned long flags;
     unsigned int h;
 
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    for (map = nucleus_mappings; map; map = map->next)
+    spin_lock_irqsave(&bitmeadow_mapping_lock, flags);
+    for (map = bitmeadow_mappings; map; map = map->next)
         for (h = 0; h < map->heads; h++)
-            nucleusResolveHead(map, h, watch, 0);
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+            bitmeadowResolveHead(map, h, watch, 0);
+    spin_unlock_irqrestore(&bitmeadow_mapping_lock, flags);
 }
-EXPORT_SYMBOL_GPL(nvNucleusUnwatch);
+EXPORT_SYMBOL_GPL(nvBitmeadowUnwatch);
 
-void nvNucleusResolve(struct nucleus_mapping *map, unsigned int h,
-                      struct nucleus_watch *watch, int ok)
+void nvBitmeadowResolve(struct bitmeadow_mapping *map, unsigned int h,
+                      struct bitmeadow_watch *watch, int ok)
 {
     unsigned long flags;
 
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    spin_lock_irqsave(&bitmeadow_mapping_lock, flags);
     if (h < map->heads)
-        nucleusResolveHead(map, h, watch, ok);
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+        bitmeadowResolveHead(map, h, watch, ok);
+    spin_unlock_irqrestore(&bitmeadow_mapping_lock, flags);
 }
 
-void nvNucleusReset(struct nucleus_mapping *map)
+void nvBitmeadowReset(struct bitmeadow_mapping *map)
 {
     unsigned long flags;
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    spin_lock_irqsave(&bitmeadow_mapping_lock, flags);
     memset(map->slots, 0, sizeof(map->slots));
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+    spin_unlock_irqrestore(&bitmeadow_mapping_lock, flags);
 }
 
-static const void *nucleusAddress(struct nucleus_mapping *map, unsigned int h,
+static const void *bitmeadowAddress(struct bitmeadow_mapping *map, unsigned int h,
                                   unsigned int s)
 {
     return map->primary + h * map->head_stride + s * map->slot_stride;
 }
 
-void nvNucleusBind(struct nucleus_mapping *map, unsigned int h, unsigned int s,
-                   struct nucleus_watch *watch, int enabled)
+void nvBitmeadowBind(struct bitmeadow_mapping *map, unsigned int h, unsigned int s,
+                   struct bitmeadow_watch *watch, int enabled)
 {
     unsigned long flags;
     u32 words[6];
 
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
+    spin_lock_irqsave(&bitmeadow_mapping_lock, flags);
     if (!map->primary || h >= map->heads || s >= 2)
         goto out;
     if (!enabled) {
         memset(map->slots[h], 0, sizeof(map->slots[h]));
     } else if (!watch) {
         /* Even an unobserved flip invalidates the slot it reuses. */
-        map->slots[h][s] = (struct nucleus_slot){0};
+        map->slots[h][s] = (struct bitmeadow_slot){0};
     } else {
-        nucleusRead(nucleusAddress(map, h, s), words);
-        nucleusBind(&map->slots[h][s], watch, words);
+        bitmeadowRead(bitmeadowAddress(map, h, s), words);
+        bitmeadowBind(&map->slots[h][s], watch, words);
     }
 out:
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+    spin_unlock_irqrestore(&bitmeadow_mapping_lock, flags);
 }
 
-void nvNucleusPublish(struct nucleus_mapping *map)
+void nvBitmeadowPublish(struct bitmeadow_mapping *map)
 {
     unsigned long flags;
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    map->next = nucleus_mappings;
-    nucleus_mappings = map;
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+    spin_lock_irqsave(&bitmeadow_mapping_lock, flags);
+    map->next = bitmeadow_mappings;
+    bitmeadow_mappings = map;
+    spin_unlock_irqrestore(&bitmeadow_mapping_lock, flags);
 }
 
-void nvNucleusRevoke(struct nucleus_mapping *map)
+void nvBitmeadowRevoke(struct bitmeadow_mapping *map)
 {
-    struct nucleus_mapping **link;
+    struct bitmeadow_mapping **link;
     unsigned long flags;
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    for (link = &nucleus_mappings; *link; link = &(*link)->next) {
+    spin_lock_irqsave(&bitmeadow_mapping_lock, flags);
+    for (link = &bitmeadow_mappings; *link; link = &(*link)->next) {
         if (*link == map) {
             *link = map->next;
             map->next = NULL;
@@ -2043,23 +2043,23 @@ void nvNucleusRevoke(struct nucleus_mapping *map)
             break;
         }
     }
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+    spin_unlock_irqrestore(&bitmeadow_mapping_lock, flags);
 }
 
-unsigned long long nvNucleusRawNs(void)
+unsigned long long nvBitmeadowRawNs(void)
 {
     return ktime_get_raw_ns();
 }
 
-void nvNucleusRaster(const struct nucleus_raster *raster)
+void nvBitmeadowRaster(const struct bitmeadow_raster *raster)
 {
     const unsigned int gpu = raster->gpu, head = raster->head;
-    struct nucleus_mapping *map, *match = NULL;
+    struct bitmeadow_mapping *map, *match = NULL;
     unsigned long flags;
     unsigned int s;
 
-    spin_lock_irqsave(&nucleus_mapping_lock, flags);
-    for (map = nucleus_mappings; map; map = map->next) {
+    spin_lock_irqsave(&bitmeadow_mapping_lock, flags);
+    for (map = bitmeadow_mappings; map; map = map->next) {
         if (map->gpu != gpu || head >= map->heads)
             continue;
         if (match)
@@ -2069,20 +2069,20 @@ void nvNucleusRaster(const struct nucleus_raster *raster)
     if (!match)
         goto out;
     for (s = 0; s < 2; s++) {
-        struct nucleus_slot *slot = &match->slots[head][s];
-        struct nucleus_watch *watch = slot->watch;
+        struct bitmeadow_slot *slot = &match->slots[head][s];
+        struct bitmeadow_watch *watch = slot->watch;
         u32 words[6];
         u64 begun;
 
         if (!slot->accepted)
             continue;
-        nucleusRead(nucleusAddress(match, head, s), words);
-        begun = nucleusObserve(slot, words);
+        bitmeadowRead(bitmeadowAddress(match, head, s), words);
+        begun = bitmeadowObserve(slot, words);
         if (begun)
             watch->notify(watch, begun, raster);
     }
 out:
-    spin_unlock_irqrestore(&nucleus_mapping_lock, flags);
+    spin_unlock_irqrestore(&bitmeadow_mapping_lock, flags);
 }
 
 NvBool nvKmsKapiGetFunctionsTable

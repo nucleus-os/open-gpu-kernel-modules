@@ -28,7 +28,7 @@
 
 
 #include "unix_rm_handle.h"
-#include "../../../../kernel-open/common/inc/nucleus-display.h"
+#include "../../../../kernel-open/common/inc/bitmeadow-display.h"
 
 #include "nvkms-utils.h"
 #include "nvkms-kapi-private.h"
@@ -146,7 +146,7 @@ struct NvKmsKapiDevice {
     NvU32 numLayers[NVKMS_KAPI_MAX_HEADS];
 
     struct NvKmsKapiNisoSurface notifier;
-    struct nucleus_mapping rasterMapping;
+    struct bitmeadow_mapping rasterMapping;
     struct NvKmsKapiNisoSurface semaphore;
 
     NvU32 numDisplaySemaphores;

@@ -402,7 +402,7 @@ failed:
  */
 static void KmsFreeDevice(struct NvKmsKapiDevice *device)
 {
-    nvNucleusRevoke(&device->rasterMapping);
+    nvBitmeadowRevoke(&device->rasterMapping);
     /* Free notifier and semaphore memory */
 
     nvKmsKapiFreeNisoSurface(device, &device->semaphore);
@@ -591,14 +591,14 @@ static NvBool KmsAllocateDevice(struct NvKmsKapiDevice *device)
 
     ct_assert(NVKMS_MAIN_LAYER == 0);
     ct_assert(NVKMS_KAPI_MAX_NOTIFERS_PER_LAYER == 2);
-    ct_assert(NVKMS_KAPI_MAX_HEADS == NUCLEUS_HEADS);
+    ct_assert(NVKMS_KAPI_MAX_HEADS == BITMEADOW_HEADS);
     if (device->notifier.pLinearAddress && device->numHeads <= NVKMS_KAPI_MAX_HEADS) {
         device->rasterMapping.primary = device->notifier.pLinearAddress;
         device->rasterMapping.gpu = device->gpuId;
         device->rasterMapping.heads = device->numHeads;
         device->rasterMapping.head_stride = NVKMS_KAPI_NOTIFIER_OFFSET(1, 0, 0);
         device->rasterMapping.slot_stride = NVKMS_KAPI_NOTIFIER_SIZE;
-        nvNucleusPublish(&device->rasterMapping);
+        nvBitmeadowPublish(&device->rasterMapping);
     }
 
     /* Allocate semaphore memory in video memory whenever available */
@@ -3684,7 +3684,7 @@ static NvBool KmsFlip(
             }
             if (commit && layer == NVKMS_MAIN_LAYER &&
                 previous != device->layerState[head][layer].currFlipNotifierIndex) {
-                nvNucleusBind(&device->rasterMapping, head,
+                nvBitmeadowBind(&device->rasterMapping, head,
                               device->layerState[head][layer].currFlipNotifierIndex,
                               requestedConfig->primaryWatch[head],
                               layerRequestedConfig->config.surface != NULL);
@@ -3846,7 +3846,7 @@ done:
     if (commit) {
         for (head = 0; head < ARRAY_LEN(requestedConfig->primaryWatch); head++) {
             if (requestedConfig->primaryWatch[head])
-                nvNucleusResolve(&device->rasterMapping, head,
+                nvBitmeadowResolve(&device->rasterMapping, head,
                                  requestedConfig->primaryWatch[head], status);
         }
     }
@@ -3917,7 +3917,7 @@ static NvBool ApplyModeSetConfig(
         if (requestedConfig->earliestPTimer)
             return NV_FALSE;
         if (commit)
-            nvNucleusReset(&device->rasterMapping);
+            nvBitmeadowReset(&device->rasterMapping);
         return KmsSetMode(device, requestedConfig, replyConfig, commit);
     }
 
@@ -4221,8 +4221,8 @@ NvBool nvKmsKapiGetFunctionsTableInternal
         return NV_FALSE;
     }
 
-    if (nvkms_strcmp(funcsTable->versionString, NV_VERSION_STRING "-nucleus-primary") != 0) {
-        funcsTable->versionString = NV_VERSION_STRING "-nucleus-primary";
+    if (nvkms_strcmp(funcsTable->versionString, NV_VERSION_STRING "-bitmeadow-primary") != 0) {
+        funcsTable->versionString = NV_VERSION_STRING "-bitmeadow-primary";
         return NV_FALSE;
     }
 

@@ -29,7 +29,7 @@ extern "C" {
 #endif
 
 #include "nvidia-modeset-os-interface.h"
-#include "nucleus-clock.h"
+#include "bitmeadow-clock.h"
 
 #include "nvctassert.h"
 #include "nv_list.h"
@@ -1329,7 +1329,7 @@ typedef struct _NVEvoDevRec {
         NvU32 numLayers;
     } apiHead[NVKMS_MAX_HEADS_PER_DISP];
 
-    struct NucleusClock rasterClock;
+    struct BitmeadowClock rasterClock;
 
     /* One-shot timer for the next raster clock observation. */
     nvkms_timer_handle_t *gpuCpuTimeDiffRefreshTimer;

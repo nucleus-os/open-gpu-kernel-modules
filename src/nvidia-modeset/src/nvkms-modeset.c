@@ -77,7 +77,7 @@
  */
 
 #include "nvkms-evo.h"
-#include "nucleus-raster.h"
+#include "bitmeadow-raster.h"
 #include "nvkms-types.h"
 #include "nvkms-dpy.h"
 #include "nvkms-rm.h"
@@ -3059,7 +3059,7 @@ static void CalculateRgTriggerToActiveLineOffset(NVDispEvoPtr pDispEvo,
     nvAssert(pTimings->pixelClockHz != 0 && pTimings->rasterSize.x != 0);
     nvAssert(rgTriggerLine <= pTimings->rasterBlankEnd.y);
     pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs =
-        nvNucleusActiveOffset(pTimings->rasterBlankEnd.y, rgTriggerLine,
+        nvBitmeadowActiveOffset(pTimings->rasterBlankEnd.y, rgTriggerLine,
                               pTimings->rasterSize.x, pTimings->pixelClockHz);
 }
 
@@ -3074,7 +3074,7 @@ static void SetupVBlankRgSemaphoreForApiHead(
     const NVDispHeadStateEvoRec *pHeadState = &pDispEvo->headState[head];
     NVEvoDmaPtr pDma = &pDevEvo->rgSemaDma[head].dma;
     NVSurfaceDescriptor *pSurfaceDesc = NULL;
-    NvU16 rasterLine = nvNucleusTriggerLine(pHeadState->timings.rasterBlankEnd.y);
+    NvU16 rasterLine = nvBitmeadowTriggerLine(pHeadState->timings.rasterBlankEnd.y);
 
     /* Check if already configured */
     if (pApiHeadState->rgSemaInfo.configured) {

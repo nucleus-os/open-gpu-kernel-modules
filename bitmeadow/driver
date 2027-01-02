@@ -36,7 +36,7 @@ def imports(path):
 DRM = "nvidia-drm"
 MODESET = "nvidia-modeset"
 PAIR = (MODESET, DRM)
-HOOKS = {"nvNucleusUnwatch"}
+HOOKS = {"nvBitmeadowUnwatch"}
 
 
 def exports(path):
@@ -59,7 +59,7 @@ def validate(directory, target):
                 field(candidate, "vermagic") == field(stock, "vermagic") and
                 field(candidate, "srcversion") and
                 field(candidate, "srcversion") != field(stock, "srcversion") and
-                b"-nucleus-primary\0" in candidate.read_bytes(),
+                b"-bitmeadow-primary\0" in candidate.read_bytes(),
                 f"{name}: wrong driver, kernel ABI or stock image")
         actual = imports(candidate)
         bad = [symbol for symbol, crc in actual.items() if expected.get(symbol) != crc]
@@ -71,10 +71,10 @@ def validate(directory, target):
         else:
             image = candidate.read_bytes()
             require(HOOKS | {"ktime_get_snapshot_id", "ktime_get_ts64"} <= actual.keys()
-                    and all(prop in image for prop in (b"NV_NUCLEUS_VBLANK_CLOCK\0",
-                                                       b"NV_NUCLEUS_IMAGE_ABI\0",
-                                                       b"NV_NUCLEUS_OBSERVE\0",
-                                                       b"NV_NUCLEUS_EARLIEST_PTIMER\0")),
+                    and all(prop in image for prop in (b"NV_BITMEADOW_VBLANK_CLOCK\0",
+                                                       b"NV_BITMEADOW_IMAGE_ABI\0",
+                                                       b"NV_BITMEADOW_OBSERVE\0",
+                                                       b"NV_BITMEADOW_EARLIEST_PTIMER\0")),
                     "Missing paired DRM clock, image or timing support")
         print(f"{name} matched {len(actual)} imports, srcversion {field(candidate, 'srcversion')}")
 
@@ -95,14 +95,14 @@ class Overlay:
         self.root = root
         self.kernel = kernel
         self.tree = root / "lib/modules" / kernel
-        self.directory = self.tree / "updates/nucleus"
-        self.rule = root / "etc/depmod.d" / f"nucleus-nvidia-{kernel}.conf"
+        self.directory = self.tree / "updates/bitmeadow"
+        self.rule = root / "etc/depmod.d" / f"bitmeadow-nvidia-{kernel}.conf"
 
     def stock(self, name):
         return self.tree / "updates/dkms" / (name + ".ko.zst")
 
     def content(self, names):
-        return "".join(f"override {name} {self.kernel} updates/nucleus\n" for name in names)
+        return "".join(f"override {name} {self.kernel} updates/bitmeadow\n" for name in names)
 
     def index(self):
         if self.root == Path("/"):
@@ -130,7 +130,7 @@ class Overlay:
                             field(path, "name") == path.stem.replace("-", "_"),
                             "Unrecognized overlay module")
                 return names
-        raise SystemExit("Unexpected files or rule in the Nucleus overlay")
+        raise SystemExit("Unexpected files or rule in the Bitmeadow overlay")
 
     def rule_for(self, names):
         if not names:
@@ -209,7 +209,7 @@ def sign(module, target, key, cert):
 def rehearse(tmp, candidate, target, recovery):
     key, cert = tmp / "test.key", tmp / "test.der"
     run("openssl", "req", "-quiet", "-new", "-x509", "-newkey", "rsa:2048",
-        "-nodes", "-subj", "/CN=Nucleus test only", "-keyout", key,
+        "-nodes", "-subj", "/CN=Bitmeadow test only", "-keyout", key,
         "-outform", "DER", "-out", cert)
     trial, rescue = [Overlay(tmp, item.kernel) for item in (target, recovery)]
     trial.rule.parent.mkdir(parents=True)
@@ -295,7 +295,7 @@ def main(args):
         verify(target)
         return
     require(args.action == "rehearse" or bool(prior) == (args.action == "replace"),
-            "Use stage on stock or replace on an existing Nucleus overlay")
+            "Use stage on stock or replace on an existing Bitmeadow overlay")
     require(args.build and args.sha256, "Supply --build and --sha256 MODESET DRM")
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)

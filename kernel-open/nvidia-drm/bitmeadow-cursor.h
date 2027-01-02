@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: MIT */
-#ifndef NUCLEUS_CURSOR_H
-#define NUCLEUS_CURSOR_H
+#ifndef BITMEADOW_CURSOR_H
+#define BITMEADOW_CURSOR_H
 
 /* Both the timed primary and any following move must keep the same
  * cursor storage and interpretation. Do not rely on the KAPI delta:
  * DRM deliberately marks every cursor surface as changed. */
-static inline bool nucleus_same_cursor(const struct drm_plane_state *a,
+static inline bool bitmeadow_same_cursor(const struct drm_plane_state *a,
                                        const struct drm_plane_state *b)
 {
     return a->fb && a->fb == b->fb && a->crtc && a->crtc == b->crtc &&

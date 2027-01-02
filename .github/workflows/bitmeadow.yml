@@ -1,9 +1,9 @@
-name: Nucleus driver
+name: Bitmeadow driver
 on:
   push:
-    branches: ['nucleus/**']
+    branches: ['bitmeadow/**']
   pull_request:
-    branches: ['nucleus/**']
+    branches: ['bitmeadow/**']
 permissions:
   contents: read
 jobs:
@@ -16,30 +16,30 @@ jobs:
           persist-credentials: false
       - name: Check the patch series and tools
         run: |
-          shellcheck nucleus/build nucleus/build-display nucleus/refuse-install
-          python3 -I nucleus/driver --help
+          shellcheck bitmeadow/build bitmeadow/build-display bitmeadow/refuse-install
+          python3 -I bitmeadow/driver --help
           base=f6913565e860631c94879f463d0f3e0a7e7da9e2
           git merge-base --is-ancestor "$base" HEAD
           git diff --exit-code "$base" HEAD -- kernel-open src ':!kernel-open/nvidia-drm' \
-            ':!kernel-open/nvidia-modeset' ':!kernel-open/common/inc/nucleus-display.h' ':!src/nvidia-modeset/kapi' \
-            ':!kernel-open/common/inc/nucleus-notifier.h' ':!kernel-open/common/inc/nvkms-kapi.h' \
+            ':!kernel-open/nvidia-modeset' ':!kernel-open/common/inc/bitmeadow-display.h' ':!src/nvidia-modeset/kapi' \
+            ':!kernel-open/common/inc/bitmeadow-notifier.h' ':!kernel-open/common/inc/nvkms-kapi.h' \
             ':!src/nvidia-modeset/src/nvkms-rm.c' ':!src/nvidia-modeset/src/nvkms-evo.c' \
             ':!src/nvidia-modeset/src/nvkms-modeset.c' ':!src/nvidia-modeset/include/nvkms-types.h' \
             ':!src/nvidia-modeset/src/nvkms.c' ':!src/nvidia-modeset/include/nvkms-evo.h' \
-            ':!src/nvidia-modeset/include/nucleus-raster.h' ':!src/nvidia-modeset/include/nucleus-clock.h'
+            ':!src/nvidia-modeset/include/bitmeadow-raster.h' ':!src/nvidia-modeset/include/bitmeadow-clock.h'
           cmp kernel-open/common/inc/nvkms-kapi.h src/nvidia-modeset/kapi/interface/nvkms-kapi.h
-          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^46dcaf90bb150562680800f813218a63e958c95d '
-          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/cursor-test.c -o "$RUNNER_TEMP/cursor-test"
+          git diff "$base" HEAD -- kernel-open src | git patch-id --stable | grep '^e38017302f0afba83e23fc4c34a00434cf3a9488 '
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all bitmeadow/cursor-test.c -o "$RUNNER_TEMP/cursor-test"
           "$RUNNER_TEMP/cursor-test"
-          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/notifier-test.c -o "$RUNNER_TEMP/notifier-test"
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all bitmeadow/notifier-test.c -o "$RUNNER_TEMP/notifier-test"
           "$RUNNER_TEMP/notifier-test"
-          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/clock-test.c -o "$RUNNER_TEMP/clock-test"
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all bitmeadow/clock-test.c -o "$RUNNER_TEMP/clock-test"
           "$RUNNER_TEMP/clock-test"
-          cc -std=c11 -Wall -Wextra -Werror nucleus/cp-test.c -o "$RUNNER_TEMP/cp-test"
+          cc -std=c11 -Wall -Wextra -Werror bitmeadow/cp-test.c -o "$RUNNER_TEMP/cp-test"
           "$RUNNER_TEMP/cp-test"
-          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all nucleus/raster-test.c -o "$RUNNER_TEMP/raster-test"
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all bitmeadow/raster-test.c -o "$RUNNER_TEMP/raster-test"
           "$RUNNER_TEMP/raster-test"
-          cc -std=c11 -Wall -Wextra -Werror nucleus/plane-lut-test.c -o "$RUNNER_TEMP/plane-lut-test"
+          cc -std=c11 -Wall -Wextra -Werror bitmeadow/plane-lut-test.c -o "$RUNNER_TEMP/plane-lut-test"
           "$RUNNER_TEMP/plane-lut-test"
       - name: Acquire Ubuntu 26.10 generic headers and tools
         run: |
@@ -64,15 +64,15 @@ jobs:
               exit 1
             }
             for i in 1 2; do
-              nucleus/build "$kernel" "$PWD/kernel-open/Module.symvers"
+              bitmeadow/build "$kernel" "$PWD/kernel-open/Module.symvers"
             done
-            cmp nucleus/out/"$kernel"/build.*/source.tar.gz
-            cmp nucleus/out/"$kernel"/build.*/nvidia-drm.ko
-            cmp nucleus/out/"$kernel"/build.*/nvidia-modeset.ko
+            cmp bitmeadow/out/"$kernel"/build.*/source.tar.gz
+            cmp bitmeadow/out/"$kernel"/build.*/nvidia-drm.ko
+            cmp bitmeadow/out/"$kernel"/build.*/nvidia-modeset.ko
           '
       - name: Verify the compiled vblank default without loading the module
         run: |
-          for module in nucleus/out/*/build.*/nvidia-drm.ko; do
+          for module in bitmeadow/out/*/build.*/nvidia-drm.ko; do
             gdb -nx -batch -iex 'set auto-load off' \
               -ex 'p/d (unsigned char)nv_drm_vblank_module_param' "$module" | grep -Fx '$1 = 1'
           done

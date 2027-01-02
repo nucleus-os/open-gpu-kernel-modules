@@ -1,4 +1,4 @@
-# Nucleus NVIDIA display qualification
+# Bitmeadow NVIDIA display qualification
 
 This branch targets the open 620.85.02 stack on Ubuntu 26.10, x86-64,
 7.3.0 generic kernels. The candidate pairs nvidia-modeset and nvidia-drm.
@@ -7,27 +7,34 @@ Keep a distinct, bootable stock kernel until physical qualification completes.
 
 ## Display modules
 
-Package `620.85.02.nucleus29` pairs the modules through the
-`-nucleus-primary` KAPI revision. The compositor owns scheduling. The
+Package `620.85.02.bitmeadow30` pairs the modules through the
+`-bitmeadow-primary` KAPI revision. The compositor owns scheduling. The
 driver supplies calibrated vblank timestamps, optional primary image
 events and a bounded earliest presentation time. It also handles
 position-only cursor motion, connector protection and plane color handoff.
 
-The [previous pair](https://github.com/nucleus-os/open-gpu-kernel-modules/tree/469f781b530e3f9c6e5e4b4d05105e4b8e286d48/nucleus)
+This package renames the interface of `620.85.02.nucleus29` and changes no
+behavior: the CRTC properties, the KAPI revision, the overlay directory
+`updates/bitmeadow` and its depmod rule carry the new name. A compositor
+that looks for the earlier property names finds no timing extension here.
+On a machine that selects an earlier pair, [roll back](#recover) with that
+revision's own tool before rehearsing or staging this one.
+
+The [previous pair](https://github.com/bitmeadowhq/open-gpu-kernel-modules/tree/469f781b530e3f9c6e5e4b4d05105e4b8e286d48/nucleus)
 is the control for registration after idle. Keep that build for the
 comparison. Its four timing properties cannot establish independent
 motion during a pending primary.
 
-The [last instrumented pair](https://github.com/nucleus-os/open-gpu-kernel-modules/tree/5d5c79932242ad72006c28b0984aacd0a51b950c/nucleus)
+The [last instrumented pair](https://github.com/bitmeadowhq/open-gpu-kernel-modules/tree/5d5c79932242ad72006c28b0984aacd0a51b950c/nucleus)
 is `620.85.02.nucleus26`. That revision preserves the experiments and
 their instructions. Use its own tools to verify that pair. See the
-[measurement record](https://github.com/nucleus-os/nucleus/blob/a826a61b6f6701d0092119d89426cd4917230678/docs/graphics/native-render-qualification.md#nvidia-display-baseline)
+[measurement record](https://github.com/bitmeadowhq/bitmeadow/blob/a826a61b6f6701d0092119d89426cd4917230678/docs/graphics/native-render-qualification.md#nvidia-display-baseline)
 for the matching fixtures and analysis. Results from that build do
 not qualify the new modules.
 
 [Build and rehearse](#build-and-rehearse) before [staging](#stage-one-boot-target).
 Check [recovery](#recover) and both loaded build IDs. Repeat the
-[physical checks](https://github.com/nucleus-os/nucleus/blob/main/docs/desktop/compositor/compositor-hardware-qualification.md#driver-qualification)
+[physical checks](https://github.com/bitmeadowhq/bitmeadow/blob/main/docs/desktop/compositor/compositor-hardware-qualification.md#driver-qualification)
 before admitting a new pair. Record kernel, firmware, mode and driver
 revisions with each result.
 
@@ -42,7 +49,7 @@ from the running target. Check that you can reach its GRUB entry.
 ```bash
 target=$(uname -r)
 recovery=7.3.0-11-generic
-nucleus/build "$target"
+bitmeadow/build "$target"
 ```
 
 Use the exact path and digest printed for the new candidate. The digest
@@ -53,10 +60,10 @@ the privileged command. A digest alone cannot establish trust in a build.
 build=/absolute/path/to/build.directory
 modeset=replace_with_modeset_sha256
 drm=replace_with_drm_sha256
-python3 -I nucleus/driver rehearse --kernel "$target" --recovery "$recovery" --build "$build" --sha256 "$modeset" "$drm"
+python3 -I bitmeadow/driver rehearse --kernel "$target" --recovery "$recovery" --build "$build" --sha256 "$modeset" "$drm"
 ```
 
-Each build under `nucleus/out/` contains a reproducible source tarball and
+Each build under `bitmeadow/out/` contains a reproducible source tarball and
 a private DKMS tree. The build adds the target's nvidia core exports as
 `core.symvers` after packaging. CI supplies the full build's
 `kernel-open/Module.symvers` as the second argument instead of reading
@@ -70,15 +77,15 @@ root. It cannot exercise Secure Boot enforcement, modesetting or scanout.
 The staging command requires the enrolled Ubuntu MOK and its private key
 under `/var/lib/shim-signed/mok/`. It refuses an initramfs containing
 either display module. It signs private copies, writes the pair under
-`updates/nucleus/` with matching rules under `/etc/depmod.d`,
+`updates/bitmeadow/` with matching rules under `/etc/depmod.d`,
 and regenerates that kernel's module indexes. Loaded modules remain active.
 The overlay persists until rollback, even when vblank is disabled.
 
 ```bash
-sudo /usr/bin/python3 -I nucleus/driver stage --kernel "$target" --recovery "$recovery" --build "$build" --sha256 "$modeset" "$drm"
+sudo /usr/bin/python3 -I bitmeadow/driver stage --kernel "$target" --recovery "$recovery" --build "$build" --sha256 "$modeset" "$drm"
 ```
 
-When a signed Nucleus overlay is already selected, use `replace` in place
+When a signed Bitmeadow overlay is already selected, use `replace` in place
 of `stage` after rehearsing the new build. It swaps the module directory
 atomically and restores the previous layout if indexing or selection
 checks fail. The rule and indexes are separate writes. Keep package
@@ -86,12 +93,12 @@ management and reboot outside this operation.
 After success, rollback still returns to stock. Retain the previous
 unsigned build and digest to reproduce a comparison.
 
-Save work and boot the target normally. The Nucleus module enables
+Save work and boot the target normally. The Bitmeadow module enables
 vblank by default. Leave GRUB and system modprobe configuration unchanged
 so the stock recovery kernel keeps its own defaults. To test disabled
 vblank, add `nvidia-drm.vblank=0` to the target's command line for one
-boot. This pair then exposes no Nucleus CRTC properties. Check for
-[completion-only feedback](https://github.com/nucleus-os/nucleus/blob/main/docs/desktop/compositor/compositor-hardware-qualification.md#display-driver-admission)
+boot. This pair then exposes no Bitmeadow CRTC properties. Check for
+[completion-only feedback](https://github.com/bitmeadowhq/bitmeadow/blob/main/docs/desktop/compositor/compositor-hardware-qualification.md#display-driver-admission)
 and GPU color conversion. This exercises the compositor fallback only.
 Use the unmodified DKMS pair to qualify stock scanout.
 
@@ -99,7 +106,7 @@ After a normal boot, verify the loaded module from the checkout using
 the original target and recovery releases.
 
 ```bash
-python3 -I nucleus/driver verify --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
+python3 -I bitmeadow/driver verify --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
 ```
 
 Verify checks module selection, build ID, versions and vblank enablement.
@@ -119,7 +126,7 @@ its command line. Run rollback from either kernel with the **original**
 target and recovery arguments. Reboot the target to load stock again.
 
 ```bash
-sudo /usr/bin/python3 -I nucleus/driver rollback --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
+sudo /usr/bin/python3 -I bitmeadow/driver rollback --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
 ```
 
 Roll back before NVIDIA package changes, kernel removal or rebuilding the
@@ -129,8 +136,8 @@ new ABI needs its own build and qualification.
 
 ## Image event contract
 
-With immutable CRTC property `NV_NUCLEUS_IMAGE_ABI=1`, set the transient
-atomic boolean `NV_NUCLEUS_OBSERVE` on a commit with a flip event and a
+With immutable CRTC property `NV_BITMEADOW_IMAGE_ABI=1`, set the transient
+atomic boolean `NV_BITMEADOW_OBSERVE` on a commit with a flip event and a
 nonzero cookie. Test-only never reserves. Eight tickets per CRTC bound
 the independent observation lifetime. Rejection unwinds reservations.
 On acceptance, read both standard completion and private event
@@ -212,7 +219,7 @@ or busy worker keeps its ordinary ordering. The interrupt and completion
 paths take no queue mutex. No reference lifetime, idle timeout or
 software timestamp rule changes.
 
-Repeat the [drag after idle](https://github.com/nucleus-os/nucleus/blob/9efcfa67bd546c6f82483d1a1f11634ef1415972/docs/graphics/native-render-qualification.md#vblank-registration-after-idle)
+Repeat the [drag after idle](https://github.com/bitmeadowhq/bitmeadow/blob/9efcfa67bd546c6f82483d1a1f11634ef1415972/docs/graphics/native-render-qualification.md#vblank-registration-after-idle)
 on both pairs. Check both wake directions, time asleep during commit,
 first image, rejected clock fits and reacquisition. Verify disable,
 detach, interrupted registration, failed apply and multi-head modesets.
@@ -238,7 +245,7 @@ exposing a DRM counter hook.
 
 ## Timed flips and cursor motion
 
-The transient CRTC property `NV_NUCLEUS_EARLIEST_PTIMER` takes an
+The transient CRTC property `NV_BITMEADOW_EARLIEST_PTIMER` takes an
 absolute 64-bit GPU timestamp in the image event's raster domain.
 Zero is untimed. Validation requires a single changed fixed primary
 on the measured mode. The entire projected interval must be in the
@@ -251,7 +258,7 @@ controls. Verify test-only behavior, rejection of unsupported layouts,
 readback of zero and the next untimed frame. Match each image event
 to its own cookie. Test expired and uncertain requests separately.
 
-Immutable CRTC property `NV_NUCLEUS_TIMED_CURSOR_ABI=1` declares the
+Immutable CRTC property `NV_BITMEADOW_TIMED_CURSOR_ABI=1` declares the
 following operation when the controller has a cursor plane and the
 timing properties. A compositor still qualifies the device and mode
 before using it. Absence leaves the ordinary serialized cursor path.
@@ -278,7 +285,7 @@ coalesces changes until the worker consumes the latest level. A modeset
 or property read observes the level without clearing the pending bit.
 
 Check both orders of publication relative to consumption with
-`nucleus/cp-test.c`. On hardware, overlap protection changes with
+`bitmeadow/cp-test.c`. On hardware, overlap protection changes with
 detach and verify the flip callback can run while the worker waits.
 Check the journal for timeouts and empty dequeues even on a successful
 session exit. Verify HDCP enable, failure, loss, reconnect and unload
@@ -290,7 +297,7 @@ unchanged.
 Run the plane table decision test with the compiler command in CI.
 It checks the same decision used by the driver. Physical qualification
 requires a display owner transition. Capture the receiving desktop's
-gamma table and appearance before and after a dark Nucleus session.
+gamma table and appearance before and after a dark Bitmeadow session.
 Include plane disable followed by a detached property clear or replacement.
 Check the first reattach before changing gamma or requesting a modeset.
 The kernel diagnostic `reattach check discarded stale ILUT` indicates an
@@ -301,7 +308,7 @@ successful commit and visual inspection before drawing conclusions.
 ## Patch series
 
 Review `git diff 620.85.02..HEAD -- kernel-open src` against NVIDIA's
-`f6913565e`. The [workflow](../.github/workflows/nucleus.yml) checks
+`f6913565e`. The [workflow](../.github/workflows/bitmeadow.yml) checks
 the allowed paths, stable patch ID and matching KAPI headers. It runs
 the six focused C tests, builds the full stack and compares two isolated
 display builds byte for byte. Advance the package suffix together in

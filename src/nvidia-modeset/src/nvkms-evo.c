@@ -36,7 +36,7 @@
 #include "nvkms-hdmi.h"
 #include "nvkms-modepool.h"
 #include "nvkms-evo.h"
-#include "../../../kernel-open/common/inc/nucleus-display.h"
+#include "../../../kernel-open/common/inc/bitmeadow-display.h"
 #include "nvkms-flip.h"
 #include "nvkms-hw-flip.h"
 #include "nvkms-dma.h"
@@ -5608,7 +5608,7 @@ void nvFreeCoreChannelEvo(NVDevEvoPtr pDevEvo)
 
     /* Core teardown (including suspend) ends this clock epoch. */
     nvStopGpuCpuTimeDiffRefreshTimer(pDevEvo);
-    pDevEvo->rasterClock = (struct NucleusClock){0};
+    pDevEvo->rasterClock = (struct BitmeadowClock){0};
     ClearApiHeadState(pDevEvo);
 
     nvEvoCancelPostFlipIMPTimer(pDevEvo);
@@ -8855,7 +8855,7 @@ static void AssignNumberOfApiHeads(NVDevEvoRec *pDevEvo)
 void nvUpdateGpuCpuTimeDiff(NVDevEvoPtr pDevEvo)
 {
     NV2080_CTRL_TIMER_GET_GPU_CPU_TIME_CORRELATION_INFO_PARAMS params = { 0 };
-    struct NucleusSample sample = { 0 };
+    struct BitmeadowSample sample = { 0 };
     NvU32 ret;
 
     params.cpuClkId = DRF_NUM(2080, _TIMER_GPU_CPU_TIME, _CPU_CLK_ID_SOURCE,
@@ -8864,13 +8864,13 @@ void nvUpdateGpuCpuTimeDiff(NVDevEvoPtr pDevEvo)
                               NV2080_TIMER_GPU_CPU_TIME_CPU_CLK_ID_PROCESSOR_CPU);
     params.sampleCount = 1;
 
-    sample.before = nvNucleusRawNs();
+    sample.before = nvBitmeadowRawNs();
     ret = nvRmApiControl(nvEvoGlobal.clientHandle,
                          pDevEvo->pSubDevices[0]->handle,
                          NV2080_CTRL_CMD_TIMER_GET_GPU_CPU_TIME_CORRELATION_INFO,
                          &params,
                          sizeof(params));
-    sample.after = nvNucleusRawNs();
+    sample.after = nvBitmeadowRawNs();
 
     if (ret == NVOS_STATUS_SUCCESS) {
         sample.gpu = params.samples[0].gpuTime;
@@ -8878,7 +8878,7 @@ void nvUpdateGpuCpuTimeDiff(NVDevEvoPtr pDevEvo)
     } else {
         nvEvoLogDev(pDevEvo, EVO_LOG_WARN, "Failed to calculate GPU-CPU timer difference");
     }
-    nucleusCalibrate(&pDevEvo->rasterClock, sample);
+    bitmeadowCalibrate(&pDevEvo->rasterClock, sample);
 }
 
 /*!
@@ -8926,7 +8926,7 @@ void nvStartGpuCpuTimeDiffRefreshTimer(NVDevEvoPtr pDevEvo)
             nvkms_alloc_timer(GpuCpuTimeDiffRefreshTimerFired, pDevEvo, 0,
                              pDevEvo->rasterClock.gpuSpan ?
                              GPU_CPU_TIME_DIFF_REFRESH_PERIOD_USEC :
-                             NUCLEUS_FIT_NS / 1000);
+                             BITMEADOW_FIT_NS / 1000);
     }
 }
 
@@ -9182,7 +9182,7 @@ static void EvoUpdateHeadParams(const NVDispEvoRec *pDispEvo, NvU32 head,
  * commit too. Bound the hardware wait there. A caller descheduled after
  * validation must still submit the same absolute threshold, even if the
  * threshold has since passed. Never turn it into a fresh relative wait. */
-NvBool nvNucleusCheckTime(NVDevEvoPtr dev, const struct NvKmsFlipRequestOneHead *request)
+NvBool nvBitmeadowCheckTime(NVDevEvoPtr dev, const struct NvKmsFlipRequestOneHead *request)
 {
     NVDispEvoPtr disp = dev->pDispEvo[0];
     const struct NvKmsFlipCommonParams *flip = &request->flip;
@@ -9201,14 +9201,14 @@ NvBool nvNucleusCheckTime(NVDevEvoPtr dev, const struct NvKmsFlipRequestOneHead 
     }
     FOR_EACH_EVO_HW_HEAD_IN_MASK(disp->apiHeadState[api].hwHeadsMask, head) {
         const NVHwModeTimingsEvo *t = &disp->headState[head].timings;
-        NvU64 now = nvNucleusRawNs();
-        struct NucleusProjection p = nucleusProject(&dev->rasterClock,
+        NvU64 now = nvBitmeadowRawNs();
+        struct BitmeadowProjection p = bitmeadowProject(&dev->rasterClock,
             flip->layer[NVKMS_MAIN_LAYER].timeStamp, now);
         return t->rasterSize.x == 4400 && t->rasterSize.y == 2250 &&
                t->pixelClockHz == 1188000000 &&
                dev->head[head].layer[NVKMS_MAIN_LAYER] &&
                dev->head[head].layer[NVKMS_MAIN_LAYER]->caps.validTimeStampBits == 64 &&
-               nucleusDeadlineValid(p, now);
+               bitmeadowDeadlineValid(p, now);
     }
     return FALSE;
 }

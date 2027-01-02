@@ -1,6 +1,6 @@
 # NVIDIA Linux Open GPU Kernel Module Source
 
-For the Nucleus branch, follow the [DRM build and recovery guide](nucleus/README.md)
+For the Bitmeadow branch, follow the [DRM build and recovery guide](bitmeadow/README.md)
 before using any upstream installation instructions.
 
 This is the source release of the NVIDIA Linux open GPU kernel modules,

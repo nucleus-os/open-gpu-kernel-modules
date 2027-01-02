@@ -27,7 +27,7 @@
 #include "dp/nvdp-timer.h"
 #include "dp/nvdp-device.h"
 #include "nvkms-rm.h"
-#include "../../../kernel-open/common/inc/nucleus-display.h"
+#include "../../../kernel-open/common/inc/bitmeadow-display.h"
 #include "nvkms-rmapi.h"
 #include "g_nvkms-evo-states.h"
 #include "nvkms-event.h"
@@ -5361,8 +5361,8 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
     NVEvoDmaPtr pDma;
     volatile const NvGpuSemaphore *pSema;
     NvU64 rgHwTimestamp = 0;
-    struct NucleusClock *clock = &pDevEvo->rasterClock;
-    struct NucleusProjection projection;
+    struct BitmeadowClock *clock = &pDevEvo->rasterClock;
+    struct BitmeadowProjection projection;
     NvU64 adjustedTimestamp = 0;
 
     if (head == NV_INVALID_HEAD) {
@@ -5384,14 +5384,14 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
      * still be in the future. Zero asks DRM for its software estimate. */
     rgHwTimestamp = ((NvU64)pSema->timeStamp.nanoseconds[1] << 32) |
                     (NvU64)pSema->timeStamp.nanoseconds[0];
-    projection = nucleusProject(clock, rgHwTimestamp, nvNucleusRawNs());
+    projection = bitmeadowProject(clock, rgHwTimestamp, nvBitmeadowRawNs());
 
     /*
      * Adjust timestamp from RG trigger line to first active line (top of display).
      * DRM core expects vblank timestamps to correspond to the "physical top of display"
      * which is the first active/visible line, not the RG semaphore trigger line.
      */
-    if (projection.state == NUCLEUS_CLOCK_TRACKING) {
+    if (projection.state == BITMEADOW_CLOCK_TRACKING) {
         adjustedTimestamp = projection.raw + pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs;
     }
 
@@ -5399,7 +5399,7 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
      * must never acquire its own vblank reference. */
     {
         const NVHwModeTimingsEvo *t = &pDispEvo->headState[head].timings;
-        const struct nucleus_raster raster = {
+        const struct bitmeadow_raster raster = {
             .gpu = pDevEvo->pSubDevices[pDispEvo->displayOwner]->gpuId,
             .head = apiHead, .raster_timer = rgHwTimestamp,
             .vrr = pApiHeadState->vrr.active,
@@ -5408,14 +5408,14 @@ static NvU64 GetVblankTimestamp(NVDispEvoPtr pDispEvo, NvU32 apiHead)
             .pixel_hz = t->pixelClockHz,
             .to_active_ns = pApiHeadState->rgSemaInfo.triggerToActiveOffsetNs,
             .clock_error_ns = projection.error,
-            .qualified_clock = projection.state == NUCLEUS_CLOCK_TRACKING &&
+            .qualified_clock = projection.state == BITMEADOW_CLOCK_TRACKING &&
                                !t->doubleScan && !t->hdmi3D,
         };
-        nvNucleusRaster(&raster);
+        nvBitmeadowRaster(&raster);
     }
 
-    if (projection.state == NUCLEUS_CLOCK_DISCONTINUITY) {
-        *clock = (struct NucleusClock){0};
+    if (projection.state == BITMEADOW_CLOCK_DISCONTINUITY) {
+        *clock = (struct BitmeadowClock){0};
         nvStopGpuCpuTimeDiffRefreshTimer(pDevEvo);
         nvStartGpuCpuTimeDiffRefreshTimer(pDevEvo);
     }
