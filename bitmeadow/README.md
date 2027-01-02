@@ -44,13 +44,20 @@ Install the matching Ubuntu open NVIDIA DKMS package, headers for both
 kernels, build-essential, git, dkms, libelf-dev, kmod, zstd, openssl,
 initramfs-tools-core, mokutil and Python 3. Run as an ordinary user from
 the checkout root. Choose an installed stock recovery kernel distinct
-from the running target. Check that you can reach its GRUB entry.
+from the target. Check that you can reach its GRUB entry.
 
 ```bash
-target=$(uname -r)
-recovery=7.3.0-11-generic
+target=7.3.0-27-generic
+recovery=7.3.0-15-generic
 bitmeadow/build "$target"
 ```
+
+The target need not be running. Build, rehearse and stage read and write
+only the target's own files, so a kernel that an update just installed can
+receive its pair before its first boot, with the running kernel as the
+proven recovery. Roll the running kernel back to stock first: a recovery
+that selects an overlay is refused. Only `verify` requires the target to
+be running.
 
 Use the exact path and digest printed for the new candidate. The digest
 identifies the reviewed unsigned bytes. Verify the checkout before using
@@ -106,7 +113,7 @@ After a normal boot, verify the loaded module from the checkout using
 the original target and recovery releases.
 
 ```bash
-python3 -I bitmeadow/driver verify --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
+python3 -I bitmeadow/driver verify --kernel "$target" --recovery "$recovery"
 ```
 
 Verify checks module selection, build ID, versions and vblank enablement.
@@ -126,7 +133,7 @@ its command line. Run rollback from either kernel with the **original**
 target and recovery arguments. Reboot the target to load stock again.
 
 ```bash
-sudo /usr/bin/python3 -I bitmeadow/driver rollback --kernel 7.3.0-15-generic --recovery 7.3.0-11-generic
+sudo /usr/bin/python3 -I bitmeadow/driver rollback --kernel "$target" --recovery "$recovery"
 ```
 
 Roll back before NVIDIA package changes, kernel removal or rebuilding the

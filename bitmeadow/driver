@@ -284,7 +284,11 @@ def main(args):
     stock_check(target)
     stock_check(recovery)
     recovery.selected(())
-    require(os.uname().release == target.kernel, "Run from the target kernel")
+    # Only verify reads the running kernel: it compares the loaded modules.
+    # The other actions read and write the target's files alone, so a newly
+    # installed kernel can receive its pair before its first boot.
+    require(args.action != "verify" or os.uname().release == target.kernel,
+            "Run verify from the target kernel")
     prior = target.layout()
     target.selected(prior)
     for name in prior:
